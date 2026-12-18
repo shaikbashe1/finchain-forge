@@ -37,6 +37,24 @@ URLs: Frontend http://localhost:5173 · Backend http://localhost:5000 · ML API 
 
 ---
 
+## Sign-in, KYC, payments and video (added in the latest version)
+
+| Feature | How it works | Needs keys? |
+|---|---|---|
+| **Sign in** | Aadhaar + PAN → one-time code **emailed to your Gmail** → optional face check. 8-hour session in an httpOnly cookie. | Optional: Gmail App password (otherwise the code is shown on screen) |
+| **Sign up** | Profile + Gmail + mobile → code emailed to the Gmail → account (the mobile is only used for loan-credit SMS), RSA-signed credential, on-chain registration hash | Optional: Gmail App password |
+| **Staff sign-in** | Lender, admin and auditor enter their password, then a 6-digit code is **emailed to their Gmail** (SMTP/App password in `backend/.env`; simulated and shown on screen if not set). | Optional: Gmail App password |
+| **Google sign-in** | "Continue with Google" works for sign-in and sign-up (prefills the form). Real Google popup via Firebase when configured, otherwise a labelled demo chooser. Google still needs the OTP step. | Optional: Firebase |
+| **Live capture** | Camera photo (stored on simulated IPFS) + GPS. Distance to the registered city decides *address verified*. Data is reusable later. | No |
+| **Face recognition** | Runs in the browser (face-api); only a 128-number template is stored, never a second photo. Enrolled members get a face step after the OTP (can be skipped unless `FACE_LOGIN=required`). Delete from the dashboard. | No |
+| **Scan & pay** | Lender shows a QR for a loan amount, borrower scans it (camera, image or pasted code) and pays through the smart contract. Codes are single-use and expire in 15 min. | No |
+| **"Credited" SMS** | When a loan is disbursed the **borrower's** mobile gets "Rs.X credited to your wallet…". After a QR payment the lender's mobile gets "Rs.X credited…". Capped at 10 (`SMS_FREE_QUOTA`). Shown in the in-app **SMS inbox**; sent for real only if Twilio keys are set. | Optional: Twilio |
+| **Video KYC** | Lender/admin starts a Jitsi Meet call per application, the borrower joins, the officer records a note and marks it complete. **A new application cannot be approved until then.** | No |
+
+Why not Firebase for the "credited" message? Firebase's free SMS only delivers phone-verification codes, not custom text, so credit alerts use a separate provider (Twilio) or the simulated inbox. See `.env.example` for every optional setting.
+
+Tests: `node scripts/smoke-test.js`, `node scripts/staged-test.js` and `node scripts/kyc-test.js` (sign-up OTP, Google, live capture, face login, video gate, QR pay, SMS quota).
+
 ## Tech stack (everything is free, no API keys)
 
 | Layer | Technology |
@@ -164,3 +182,5 @@ _Placeholders — add screenshots before submission._
 ## Disclaimer
 
 All names, IDs, documents and financial figures are synthetically generated for a hackathon. No real Aadhaar, PAN, bank account or credit record is used, and no real money moves. The AI model is a demonstration and must not be used for real credit decisions.
+
+> **SMS policy:** SMS is used only for "amount credited" alerts (max 10). Every sign-in / sign-up code goes by email.

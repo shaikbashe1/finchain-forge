@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { api, fmtTime, inr } from "../api.js";
+import { api, fmtTime, inr, openCid } from "../api.js";
+import SmsInbox from "../components/SmsInbox.jsx";
 import { Badge, CibilBadge, ErrorBox, Hash, Modal, RiskBadge, Section, Spinner, Stat, StatusBadge, Tabs } from "../components/ui.jsx";
 import ApplicationDetail from "../components/ApplicationDetail.jsx";
 import { featureLabel } from "../components/ShapExplanation.jsx";
 
 const RISK_COLORS = { Low: "#10b981", Medium: "#f59e0b", High: "#ef4444" };
+
+const SearchBox = ({ value, onChange, placeholder, label }) => (
+  <input aria-label={label} type="search" className="input w-64" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+);
+const matches = (q, ...fields) => { const t = q.trim().toLowerCase(); return !t || fields.some((f) => String(f ?? "").toLowerCase().includes(t)); };
+const NoMatch = ({ q }) => <p className="py-6 text-center text-sm text-slate-400">No results for “{q}”.</p>;
 
 function Members() {
   const [q, setQ] = useState("");
@@ -42,17 +49,21 @@ function Members() {
   );
 }
 
-function Loans() {
-  const [status, setStatus] = useState("");
+function Loans({ initialStatus = "" }) {
+  const [status, setStatus] = useState(initialStatus);
   const [r, setR] = useState(null);
   const [open, setOpen] = useState(null);
-  useEffect(() => { api.get(`/loans?limit=150${status ? `&status=${status}` : ""}`).then(setR).catch(() => {}); }, [status]);
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => { api.get(`/loans?limit=150${status ? `&status=${status}` : ""}${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ""}`).then(setR).catch(() => {}); }, 250);
+    return () => clearTimeout(t);
+  }, [status, q]);
   return (
-    <Section title={`Loans overview${r ? ` (${r.total})` : ""}`} action={
+    <Section title={`Loans overview${r ? ` (${r.total})` : ""}`} action={<div className="flex flex-wrap gap-2"><SearchBox label="Search loans" placeholder="Search name, member ID, APP ID…" value={q} onChange={setQ} />
       <select aria-label="Filter status" className="input w-52" value={status} onChange={(e) => setStatus(e.target.value)}>
         <option value="">All statuses</option>{["PENDING", "APPROVED", "APPROVED_WITH_CONDITIONS", "REJECTED", "DISBURSED", "REPAID"].map((s) => <option key={s}>{s}</option>)}
-      </select>}>
-      {!r ? <Spinner /> : (
+      </select></div>}>
+      {!r ? <Spinner /> : r.applications.length === 0 ? <NoMatch q={q} /> : (
         <div className="max-h-[520px] overflow-auto"><table className="min-w-full text-sm">
           <thead className="sticky top-0 bg-white"><tr>{["ID", "Applicant", "Purpose", "Amount", "Risk", "Status", "Applied"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-slate-100">{r.applications.map((a) => (
@@ -68,14 +79,15 @@ function Loans() {
 
 function Activity() {
   const [rows, setRows] = useState(null);
-  const load = useCallback(() => api.get("/admin/activity?limit=150").then((d) => setRows(d.activity)).catch(() => setRows([])), []);
+  const [q, setQ] = useState("");
+  const load = useCallback(() => api.get("/admin/activity?limit=500").then((d) => setRows(d.activity)).catch(() => setRows([])), []);
   useEffect(() => { load(); }, [load]);
   return (
-    <Section title="System activity log" action={<button className="btn-secondary" onClick={load}>Refresh</button>}>
-      {!rows ? <Spinner /> : (
+    <Section title="System activity log" action={<div className="flex gap-2"><SearchBox label="Search activity" placeholder="Search user ID, action, detail…" value={q} onChange={setQ} /><button className="btn-secondary" onClick={load}>Refresh</button></div>}>
+      {!rows ? <Spinner /> : rows.filter((r) => matches(q, r.actor, r.role, r.action, r.detail)).length === 0 ? <NoMatch q={q} /> : (
         <div className="max-h-[520px] overflow-auto"><table className="min-w-full text-sm">
           <thead className="sticky top-0 bg-white"><tr>{["Time", "Actor", "Role", "Action", "Detail"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
-          <tbody className="divide-y divide-slate-100">{rows.map((r) => (
+          <tbody className="divide-y divide-slate-100">{rows.filter((r) => matches(q, r.actor, r.role, r.action, r.detail)).map((r) => (
             <tr key={r.id} className={/FRAUD|FAILED|TAMPER/.test(r.action) ? "bg-red-50" : ""}><td className="td whitespace-nowrap text-xs">{fmtTime(r.ts)}</td><td className="td text-xs">{r.actor}</td><td className="td"><Badge>{r.role}</Badge></td>
               <td className="td font-semibold">{r.action}</td><td className="td max-w-md truncate font-mono text-xs text-slate-500" title={r.detail}>{r.detail}</td></tr>))}</tbody>
         </table></div>
@@ -105,21 +117,74 @@ function Model() {
   );
 }
 
+const EVENT_LABEL = { MEMBER_REGISTERED: "Member registered", APPLICATION_SUBMITTED: "Application submitted", RISK_SCORED: "AI risk scored", LENDER_DECISION: "Lender decision", DISBURSEMENT: "Disbursement", REPAYMENT: "Repayment", DOCUMENT_UPLOADED: "Document stored", SIGNATURE_SAVED: "Signature anchored", TRANCHE_DISBURSED: "Year-wise payout", CUSTOM: "Custom note" };
+
+function ChainEvents() {
+  const [q, setQ] = useState("");
+  const [r, setR] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { api.get("/admin/chain-events").then(setR).catch((e) => setErr(e.message)); }, []);
+  return (
+    <Section title={`On-chain events${r ? ` (${r.total})` : ""}`} action={<SearchBox label="Search events" placeholder="Search APP/MEM ID, event, hash…" value={q} onChange={setQ} />}>
+      <ErrorBox error={err} />
+      {!r ? <Spinner /> : r.events.filter((e) => matches(q, e.chain_key, e.event_type, EVENT_LABEL[e.event_type], e.data_hash, e.tx_hash, e.block_number)).length === 0 ? <NoMatch q={q} /> : (
+        <div className="max-h-[560px] overflow-auto"><table className="min-w-full text-sm">
+          <thead className="sticky top-0 bg-white"><tr>{["Record", "#", "Event", "Data hash", "Tx hash", "Block", "Time"].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">{r.events.filter((e) => matches(q, e.chain_key, e.event_type, EVENT_LABEL[e.event_type], e.data_hash, e.tx_hash, e.block_number)).map((e) => (
+            <tr key={e.id}><td className="td font-mono text-xs">{e.chain_key}</td><td className="td">{e.idx}</td><td className="td font-medium">{EVENT_LABEL[e.event_type] || e.event_type}</td>
+              <td className="td"><Hash value={e.data_hash} /></td><td className="td"><Hash value={e.tx_hash} /></td><td className="td">{e.block_number}</td><td className="td whitespace-nowrap text-xs">{fmtTime(e.block_ts)}</td></tr>))}</tbody>
+        </table></div>
+      )}
+    </Section>
+  );
+}
+
+function Documents() {
+  const [q, setQ] = useState("");
+  const [r, setR] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { api.get("/admin/documents").then(setR).catch((e) => setErr(e.message)); }, []);
+  const label = { AADHAAR: "Aadhaar card", SALARY_SLIP: "Salary slip", LOAN_AGREEMENT: "Loan agreement", BANK_STATEMENT: "Bank statement", OTHER: "Other" };
+  return (
+    <Section title={`IPFS documents${r ? ` (${r.total})` : ""}`} action={<SearchBox label="Search documents" placeholder="Search member name/ID, file, CID…" value={q} onChange={setQ} />}>
+      <ErrorBox error={err} />
+      {!r ? <Spinner /> : r.documents.filter((d) => matches(q, d.full_name, d.member_id, d.application_id, d.filename, d.cid, label[d.doc_type], d.doc_type)).length === 0 ? <NoMatch q={q} /> : (
+        <div className="max-h-[560px] overflow-auto"><table className="min-w-full text-sm">
+          <thead className="sticky top-0 bg-white"><tr>{["Type", "File", "Member", "Application", "CID", "Size", "Uploaded", ""].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+          <tbody className="divide-y divide-slate-100">{r.documents.filter((d) => matches(q, d.full_name, d.member_id, d.application_id, d.filename, d.cid, label[d.doc_type], d.doc_type)).map((d) => (
+            <tr key={d.id}><td className="td font-medium">{label[d.doc_type] || d.doc_type}</td><td className="td text-xs">{d.filename}</td>
+              <td className="td text-xs">{d.full_name ? `${d.full_name} (${d.member_id})` : "—"}</td><td className="td font-mono text-xs">{d.application_id || "—"}</td>
+              <td className="td"><Hash value={d.cid} /></td><td className="td">{d.size} B</td><td className="td whitespace-nowrap text-xs">{fmtTime(d.uploaded_at)}</td>
+              <td className="td"><button className="btn-secondary" onClick={() => openCid(d.cid, d.filename)}>View</button></td></tr>))}</tbody>
+        </table></div>
+      )}
+    </Section>
+  );
+}
+
 export default function AdminDashboard() {
   const [tab, setTab] = useState("overview");
+  const [loanFilter, setLoanFilter] = useState("");
+  const go = (t, f = "") => { setLoanFilter(f); setTab(t); };
   const [s, setS] = useState(null);
   const [err, setErr] = useState("");
   useEffect(() => { api.get("/admin/stats").then(setS).catch((e) => setErr(e.message)); }, []);
   return (
     <div className="mx-auto max-w-7xl space-y-5 p-4">
       <h1 className="text-2xl font-extrabold text-slate-900">Admin console</h1>
-      <Tabs value={tab} onChange={setTab} tabs={[["overview", "Overview"], ["members", "Members"], ["loans", "Loans"], ["activity", "Activity log"], ["model", "AI model"]]} />
+      <Tabs value={tab} onChange={setTab} tabs={[["overview", "Overview"], ["members", "Members"], ["loans", "Loans"], ["events", "On-chain events"], ["docs", "Documents"], ["activity", "Activity log"], ["sms", "SMS inbox"], ["model", "AI model"]]} />
       <ErrorBox error={err} />
       {tab === "overview" && (s ? (
         <div className="space-y-5">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Stat label="Members" value={s.members} /><Stat label="Applications" value={s.applications} sub={`${s.pending} pending`} />
-            <Stat label="Total requested" value={inr(s.total_requested)} /><Stat label="On-chain events" value={s.chain_events} sub={`${s.documents} IPFS documents`} />
+            <Stat label="Members" value={s.members} onClick={() => go("members")} /><Stat label="Applications" value={s.applications} sub={`${s.pending} pending`} onClick={() => go("loans")} />
+            <Stat label="Total requested" value={inr(s.total_requested)} sub="across all applications" onClick={() => go("loans")} /><Stat label="On-chain events" value={s.chain_events} sub="click to see hashes" onClick={() => go("events")} />
+          </div>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Stat label="Pending review" value={s.pending} tone="text-amber-600" onClick={() => go("loans", "PENDING")} />
+            <Stat label="IPFS documents" value={s.documents} onClick={() => go("docs")} />
+            <Stat label="Disbursed" value={inr(s.total_disbursed)} onClick={() => go("loans", "DISBURSED")} />
+            <Stat label="Repaid" value={inr(s.total_repaid)} onClick={() => go("loans", "DISBURSED")} />
           </div>
           <div className="grid gap-5 lg:grid-cols-2">
             <Section title="Risk distribution"><div className="h-72"><ResponsiveContainer><PieChart>
@@ -137,8 +202,11 @@ export default function AdminDashboard() {
           </div>
         </div>) : <Spinner />)}
       {tab === "members" && <Members />}
-      {tab === "loans" && <Loans />}
+      {tab === "loans" && <Loans key={loanFilter} initialStatus={loanFilter} />}
+      {tab === "events" && <ChainEvents />}
+      {tab === "docs" && <Documents />}
       {tab === "activity" && <Activity />}
+      {tab === "sms" && <Section title="SMS inbox"><SmsInbox /></Section>}
       {tab === "model" && <Model />}
     </div>
   );

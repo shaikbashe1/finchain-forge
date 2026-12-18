@@ -36,7 +36,8 @@ async function ensureAnchored(appId) {
   await record(appId, "APPLICATION_SUBMITTED", appId);
   if (app.risk_level) await record(appId, "RISK_SCORED", appId);
   if (app.status !== "PENDING") await record(appId, "LENDER_DECISION", appId);
-  if (app.disbursed_at) await record(appId, "DISBURSEMENT", appId);
+  if (app.disbursed_at && !app.staged) await record(appId, "DISBURSEMENT", appId);
+  for (const t of db.prepare("SELECT id FROM loan_tranches WHERE application_id=? AND disbursed_at IS NOT NULL ORDER BY year_no").all(appId)) await record(appId, "TRANCHE_DISBURSED", t.id);
   for (const r of db.prepare("SELECT id FROM repayments WHERE application_id=? ORDER BY id").all(appId)) await record(appId, "REPAYMENT", r.id);
   for (const d of db.prepare("SELECT id FROM documents WHERE application_id=? ORDER BY id").all(appId)) await record(appId, "DOCUMENT_UPLOADED", d.id);
 }
@@ -94,14 +95,16 @@ async function simulateTamper(appId) {
   ] };
 }
 
-/** After a Hardhat restart the previous chain events no longer exist on the new chain. */
-function resetIfNewContract() {
+/** After a Hardhat restart the old chain events are gone. Hardhat redeploys to the SAME address, so also fingerprint the genesis block. */
+async function resetIfNewContract() {
   const addr = chain.state.address;
   if (!addr) return;
-  if (getMeta("contract_address") !== addr) {
+  const genesis = (await chain.state.provider.getBlock(0)).hash;
+  const fp = `${addr}:${genesis}`;
+  if (getMeta("chain_fingerprint") !== fp) {
     const n = db.prepare("DELETE FROM chain_events").run().changes;
-    setMeta("contract_address", addr);
-    if (n) console.log(`[ledger] New contract detected - cleared ${n} stale local chain events (they re-anchor lazily)`);
+    setMeta("chain_fingerprint", fp);
+    if (n) console.log(`[ledger] New chain detected - cleared ${n} stale local chain events (they re-anchor lazily)`);
   }
 }
 

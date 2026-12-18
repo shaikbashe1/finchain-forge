@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 export const Spinner = ({ label = "Loading…" }) => (
   <div className="flex items-center justify-center gap-2 py-10 text-sm text-slate-500">
@@ -38,16 +38,23 @@ export const CibilBadge = ({ category }) => (
   <Badge tone={{ Excellent: "green", Good: "green", Fair: "yellow", Poor: "red", "Very Poor": "red" }[category] || "gray"}>{category}</Badge>
 );
 
-export const Stat = ({ label, value, sub, tone }) => (
-  <div className="card p-4">
-    <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</div>
-    <div className={`mt-1 text-2xl font-bold ${tone || "text-slate-900"}`}>{value}</div>
-    {sub && <div className="mt-0.5 text-xs text-slate-500">{sub}</div>}
-  </div>
-);
+export const Stat = ({ label, value, sub, tone, onClick }) => {
+  const body = (
+    <>
+      <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <span>{label}</span>{onClick && <span className="text-brand-600 normal-case tracking-normal">View details →</span>}
+      </div>
+      <div className={`mt-1 text-2xl font-bold ${tone || "text-slate-900"}`}>{value}</div>
+      {sub && <div className="mt-0.5 text-xs text-slate-500">{sub}</div>}
+    </>
+  );
+  return onClick
+    ? <button onClick={onClick} className="card w-full p-4 text-left transition hover:border-brand-500 hover:shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">{body}</button>
+    : <div className="card p-4">{body}</div>;
+};
 
-export const Section = ({ title, action, children, className = "" }) => (
-  <section className={`card ${className}`}>
+export const Section = ({ title, action, children, className = "", id }) => (
+  <section id={id} className={`card scroll-mt-4 transition ${className}`}>
     <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
       <h2 className="text-sm font-bold text-slate-800">{title}</h2>
       {action}
@@ -86,10 +93,35 @@ export const Tabs = ({ tabs, value, onChange }) => (
   </div>
 );
 
-export const Hash = ({ value, className = "" }) => (
-  <code title={value} className={`rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600 ${className}`}>
-    {value ? (value.length > 22 ? `${value.slice(0, 12)}…${value.slice(-8)}` : value) : "—"}
-  </code>
+/** Copy the FULL text to the clipboard (works on localhost and has a fallback for older browsers). */
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    const t = document.createElement("textarea"); t.value = text; t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.appendChild(t); t.select(); const ok = document.execCommand("copy"); t.remove(); return ok;
+  }
+}
+
+export function CopyButton({ value, label = "Copy", className = "" }) {
+  const [done, setDone] = useState(false);
+  if (!value) return null;
+  return (
+    <button type="button" title="Copy the full value" aria-label={`${label} full value`}
+      className={`ml-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 ${className}`}
+      onClick={async (e) => { e.stopPropagation(); if (await copyText(value)) { setDone(true); setTimeout(() => setDone(false), 1500); } }}>
+      {done ? "✓ Copied" : label}
+    </button>
+  );
+}
+
+// Shows a shortened hash/CID, with a Copy button that copies the complete value.
+export const Hash = ({ value, className = "", copy = true }) => (
+  <span className="inline-flex items-center whitespace-nowrap">
+    <code title={value} className={`rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600 ${className}`}>
+      {value ? (value.length > 22 ? `${value.slice(0, 12)}…${value.slice(-8)}` : value) : "—"}
+    </code>
+    {copy && value && value.length > 22 && <CopyButton value={value} />}
+  </span>
 );
 
 export const KV = ({ k, children }) => (

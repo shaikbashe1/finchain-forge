@@ -46,7 +46,7 @@ function salaryPdf(m) {
 function agreementPdf(a, m) {
   return makePdf("Demo Loan Agreement (Synthetic)", [
     `Application ID : ${a.application_id}`, `Borrower       : ${m.full_name} (${m.member_id})`, `Purpose        : ${a.loan_purpose}`,
-    `Requested      : ${inr(a.requested_amount)}`, `Tenure         : ${a.requested_tenure_months} months`,
+    `Requested      : ${inr(a.requested_amount)}`, `Tenure         : ${a.requested_tenure_months} months`, `Interest rate  : ${a.interest_rate ?? "-"}% p.a. (reducing balance)`, `Monthly EMI    : ${inr(a.emi_with_interest || 0)}   Total repayable: ${inr(a.total_repayable || 0)}`,
     `Proposed EMI   : ${inr(a.proposed_emi)} per month`, `Application on : ${a.application_date}`, "",
     "Terms: This agreement is a non-binding demonstration artefact.",
     "Final terms depend on lender approval and on-chain loan state.",

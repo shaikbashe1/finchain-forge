@@ -27,6 +27,10 @@ function canonicalFor(db, ev) {
     for (const f of APP_FIELDS[t]) o[f] = row[f] ?? null;
     return o;
   }
+  if (t === "TRANCHE_DISBURSED") {
+    const r = db.prepare("SELECT * FROM loan_tranches WHERE id=?").get(Number(ev.ref_id));
+    return r ? { event: t, id: r.id, application_id: r.application_id, year_no: r.year_no, disbursed_amount: r.disbursed_amount, disbursed_at: r.disbursed_at } : null;
+  }
   if (t === "REPAYMENT") {
     const r = db.prepare("SELECT * FROM repayments WHERE id=?").get(Number(ev.ref_id));
     return r ? { event: t, id: r.id, application_id: r.application_id, amount: r.amount, remaining_after: r.remaining_after, paid_at: r.paid_at } : null;
@@ -38,6 +42,10 @@ function canonicalFor(db, ev) {
   if (t === "MEMBER_REGISTERED") {
     const m = db.prepare("SELECT * FROM members WHERE member_id=?").get(ev.ref_id);
     return m ? { event: t, member_id: m.member_id, full_name: m.full_name, date_of_birth: m.date_of_birth, masked_aadhaar: m.masked_aadhaar, masked_pan: m.masked_pan, annual_income: m.annual_income } : null;
+  }
+  if (t === "SIGNATURE_SAVED") {
+    const h = db.prepare("SELECT * FROM member_signature_history WHERE id=?").get(Number(ev.ref_id));
+    return h ? { event: t, id: h.id, member_id: h.member_id, image_sha256: sha256Hex(h.image), signed_at: h.signed_at } : null;
   }
   if (t === "CUSTOM") return ev.payload_json ? { event: t, payload: JSON.parse(ev.payload_json) } : null;
   return null;

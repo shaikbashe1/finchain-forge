@@ -1,5 +1,11 @@
 // Loan applications: apply, list, detail, lender decision, disbursement, repayment
 const express = require("express");
+const eligibility = require("../services/eligibility");
+const staged = require("../services/staged");
+const repayment = require("../services/repay");
+const sms = require("../services/sms");
+const multer = require("multer");
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 const { db, log } = require("../database");
 const { authenticate, requireRole } = require("../middleware/auth");
 const chain = require("../services/blockchain");
@@ -80,16 +86,31 @@ function present(a) {
 router.use(authenticate);
 
 // ---------- APPLY ----------
+router.get("/policy", (req, res) => res.json({ policy: eligibility.publicPolicy() }));
+
+router.get("/eligibility", requireRole("borrower"), (req, res) => {
+  const tenure = TENURES.includes(Number(req.query.tenure)) ? Number(req.query.tenure) : 12;
+  const amount = req.query.amount ? Number(req.query.amount) : null;
+  res.json(eligibility.evaluate(req.user.sub, { amount, tenure, purpose: String(req.query.purpose || "") }));
+});
+
+router.post("/estimate", requireRole("borrower"), (req, res) => res.json(eligibility.estimate(req.user.sub, req.body || {})));
+
 router.post("/apply", requireRole("borrower"), async (req, res) => {
   try {
     const { loan_purpose } = req.body;
-    const amount = Number(req.body.requested_amount), tenure = Number(req.body.requested_tenure_months);
+    const feeSchedule = Array.isArray(req.body.fee_schedule) ? req.body.fee_schedule.map(Number) : null;
+    if (loan_purpose === "Education" && (!feeSchedule || feeSchedule.length < 1 || feeSchedule.length > 5 || feeSchedule.some((f) => !(f >= 1000))))
+      return res.status(400).json({ error: "Education loans need your year-wise fee schedule (1 to 5 years, each year at least ₹1,000)" });
+    const amount = loan_purpose === "Education" ? feeSchedule.reduce((a, b) => a + b, 0) : Number(req.body.requested_amount), tenure = Number(req.body.requested_tenure_months);
     if (!PURPOSES.includes(loan_purpose)) return res.status(400).json({ error: "Select a valid loan purpose" });
     if (!(amount >= 10000 && amount <= 10000000)) return res.status(400).json({ error: "Amount must be between ₹10,000 and ₹1,00,00,000" });
     if (!TENURES.includes(tenure)) return res.status(400).json({ error: "Select a valid tenure" });
     const m = db.prepare("SELECT * FROM members WHERE member_id=?").get(req.user.sub);
     if (!m) return res.status(404).json({ error: "Member not found" });
     if (m.verification_status === "REJECTED") return res.status(403).json({ error: "Identity verification failed - cannot apply" });
+    const elig = eligibility.evaluate(m.member_id, { amount, tenure, purpose: loan_purpose });
+    if (!elig.within_range) return res.status(422).json({ error: elig.summary, eligibility: elig });
     const open = db.prepare("SELECT COUNT(*) c FROM loan_applications WHERE member_id=? AND status='PENDING'").get(m.member_id).c;
     if (open >= 3) return res.status(429).json({ error: "You already have 3 pending applications" });
     const c = db.prepare("SELECT * FROM cibil_scores WHERE member_id=?").get(m.member_id);
@@ -106,6 +127,8 @@ router.post("/apply", requireRole("borrower"), async (req, res) => {
       debt_to_income_ratio: c.debt_to_income_ratio, credit_utilization: c.credit_utilization, avg_6m_balance: Math.round(t.bal || 0), savings_rate_6m: round2(t.sr || 0),
       bounced_cheques_6m: t.bc || 0, id_verified: m.id_verified, income_verified: m.income_verified, employment_type: m.employment_type, employment_years: m.employment_years,
       application_date: new Date().toISOString().slice(0, 10), status: "PENDING", source: "platform", repaid_amount: 0, created_at: new Date().toISOString(),
+      interest_rate: elig.interest_rate, emi_with_interest: elig.emi_with_interest, total_repayable: elig.total_repayable,
+      ...(loan_purpose === "Education" ? { staged: 1, course_years: feeSchedule.length, total_course_cost: amount, fee_schedule_json: JSON.stringify(feeSchedule) } : {}),
     };
     const cols = Object.keys(row);
     db.prepare(`INSERT INTO loan_applications (${cols.join(",")}) VALUES (${cols.map((k) => "@" + k).join(",")})`).run(row);
@@ -185,6 +208,13 @@ router.post("/:id/decision", requireRole("lender"), async (req, res) => {
       await chain.syncLoan({ ...app, status: "PENDING" }, m.wallet_address);
       await chain.reject(app.application_id, note);
     } else if (decision === "APPROVE") {
+      if (app.source === "platform") {
+        const cl = staged.checklist(app);
+        const vc = db.prepare("SELECT status FROM video_calls WHERE application_id=? ORDER BY id DESC LIMIT 1").get(app.application_id);
+        if (process.env.VIDEO_KYC_REQUIRED !== "false" && vc?.status !== "COMPLETED") return res.status(409).json({ error: "Cannot approve: video KYC call not completed. Start the call from the Video KYC panel, meet the borrower, then mark it complete.", video_required: true, checklist: cl.items });
+        if (!cl.ok) return res.status(409).json({ error: "Cannot approve: " + cl.items.filter((i) => i.blocking && !i.ok).map((i) => i.label).join("; "), checklist: cl.items });
+        if (app.ml_risk_level === "High" && !note) return res.status(400).json({ error: "High AI risk: write the reason for approving in the note field", checklist: cl.items });
+      }
       const amt = req.body.approved_amount ? Number(req.body.approved_amount) : app.requested_amount;
       if (!(amt > 0 && amt <= app.requested_amount)) return res.status(400).json({ error: "Approved amount must be between 1 and the requested amount" });
       const reduced = amt < app.requested_amount;
@@ -194,6 +224,7 @@ router.post("/:id/decision", requireRole("lender"), async (req, res) => {
       app = getApp(app.application_id);
       await chain.syncLoan({ ...app, status: "PENDING", approved_amount: amt }, m.wallet_address);
       await chain.approve(app.application_id);
+      if (app.staged) staged.createPlan(app);
     } else return res.status(400).json({ error: "decision must be APPROVE or REJECT" });
     const ev = await ledger.record(app.application_id, "LENDER_DECISION", app.application_id);
     log(req.user.email, "lender", `LOAN_${decision}D`, { appId: app.application_id });
@@ -211,6 +242,7 @@ router.post("/:id/disburse", requireRole("lender"), async (req, res) => {
   try {
     const app = getApp(req.params.id);
     if (!app) return res.status(404).json({ error: "Application not found" });
+    if (app.staged) return res.status(409).json({ error: "This is a year-wise (staged) education loan - disburse each year from the Staged disbursement panel after the fee receipt is submitted" });
     if (!APPROVED.includes(app.status)) return res.status(409).json({ error: `Cannot disburse a loan in status ${app.status}` });
     const m = db.prepare("SELECT wallet_address FROM members WHERE member_id=?").get(app.member_id);
     await ledger.ensureAnchored(app.application_id);
@@ -220,7 +252,8 @@ router.post("/:id/disburse", requireRole("lender"), async (req, res) => {
     db.prepare("UPDATE loan_applications SET status='DISBURSED', disbursed_amount=?, disbursed_at=? WHERE application_id=?").run(amt, new Date().toISOString(), app.application_id);
     const ev = await ledger.record(app.application_id, "DISBURSEMENT", app.application_id);
     log(req.user.email, "lender", "LOAN_DISBURSED", { appId: app.application_id, amt, tx: tx.txHash });
-    res.json({ application: present(getApp(app.application_id)), tx, event: ev, note: `${amt} INR disbursed as ${amt} gwei test ETH to borrower wallet ${m.wallet_address}` });
+    const credit = await sms.notifyCredit(app.member_id, amt, app.application_id).catch(() => null);
+    res.json({ application: present(getApp(app.application_id)), tx, event: ev, sms: credit && { status: credit.status }, note: `${amt} INR disbursed as ${amt} gwei test ETH to borrower wallet ${m.wallet_address}` });
   } catch (e) { console.error(e); res.status(e.status || 409).json({ error: chain.revertReason(e) }); }
 });
 
@@ -230,25 +263,100 @@ router.post("/:id/repay", requireRole("lender", "borrower"), async (req, res) =>
     const app = getApp(req.params.id);
     if (!app) return res.status(404).json({ error: "Application not found" });
     if (!canView(req.user, app)) return res.status(403).json({ error: "Not your application" });
-    const m = db.prepare("SELECT wallet_address FROM members WHERE member_id=?").get(app.member_id);
-    const emi = Math.round(((app.approved_amount || app.requested_amount) / app.requested_tenure_months));
-    const amount = Math.round(Number(req.body.amount) || emi);
+    const amount = Math.round(Number(req.body.amount) || repayment.defaultEmi(app));
     if (!(amount > 0)) return res.status(400).json({ error: "Invalid amount" });
-    await ledger.ensureAnchored(app.application_id);
-    await chain.syncLoan(app, m.wallet_address);
-    const tx = await chain.repay(app.application_id, amount);   // contract enforces: disbursed? remaining balance? authorised?
-    const loan = await chain.getLoan(app.application_id);
-    const repaid = (app.repaid_amount || 0) + amount;
-    const rid = db.prepare("INSERT INTO repayments (application_id, amount, remaining_after, paid_at, paid_by, tx_hash) VALUES (?,?,?,?,?,?)")
-      .run(app.application_id, amount, loan.remaining, new Date().toISOString(), req.user.name, tx.txHash).lastInsertRowid;
-    db.prepare("UPDATE loan_applications SET repaid_amount=?, status=? WHERE application_id=?").run(repaid, loan.remaining === 0 ? "REPAID" : "DISBURSED", app.application_id);
-    const ev = await ledger.record(app.application_id, "REPAYMENT", rid);
-    log(req.user.email || req.user.sub, req.user.role, "REPAYMENT", { appId: app.application_id, amount, remaining: loan.remaining });
+    const { rid, loan, tx, ev } = await repayment.applyRepayment(app, amount, req.user);
     res.json({ application: present(getApp(app.application_id)), repayment: { id: rid, amount, remaining: loan.remaining }, tx, event: ev });
   } catch (e) {
     const reason = chain.revertReason(e);
     res.status(e.status || 409).json({ error: `Smart contract reverted: ${reason}`, reason, reverted: true });
   }
+});
+
+
+// ---------- PLAN / CHECKLIST / STAGED (year-wise) DISBURSEMENT ----------
+const loadApp = (req, res) => {
+  const app = getApp(req.params.id);
+  if (!app) { res.status(404).json({ error: "Application not found" }); return null; }
+  if (!canView(req.user, app)) { res.status(403).json({ error: "Not your application" }); return null; }
+  return app;
+};
+
+router.get("/:id/plan", (req, res) => { const a = loadApp(req, res); if (a) res.json(staged.planView(a)); });
+router.get("/:id/checklist", requireRole("lender", "admin", "borrower"), (req, res) => { const a = loadApp(req, res); if (a) res.json(staged.checklist(a)); });
+
+const tranche = (req, res, app) => {
+  const t = db.prepare("SELECT * FROM loan_tranches WHERE application_id=? AND year_no=?").get(app.application_id, Number(req.params.year));
+  if (!t) res.status(404).json({ error: "No such year in this loan's plan (loan must be approved first)" });
+  return t;
+};
+const prevDone = (app, t) => t.year_no === 1 || db.prepare("SELECT status FROM loan_tranches WHERE application_id=? AND year_no=?").get(app.application_id, t.year_no - 1)?.status === "COMPLETED";
+
+// borrower: submit this year's fee receipt + the amount to be paid
+router.post("/:id/tranches/:year/receipt", requireRole("borrower"), upload.single("file"), async (req, res) => {
+  try {
+    const app = loadApp(req, res); if (!app) return;
+    const t = tranche(req, res, app); if (!t) return;
+    if (!app.staged || !APPROVED.includes(app.status) && app.status !== "DISBURSED") return res.status(409).json({ error: "Loan is not approved for staged disbursement" });
+    if (!prevDone(app, t)) return res.status(409).json({ error: `Year ${t.year_no - 1} must be paid out, its payment bill uploaded and verified first` });
+    if (t.status !== "PLANNED") return res.status(409).json({ error: `Year ${t.year_no} is already ${t.status}` });
+    if (!req.file) return res.status(400).json({ error: "Attach the fee receipt / demand notice from the college" });
+    const amount = Number(req.body.amount);
+    if (!(amount > 0 && amount <= t.fee_amount)) return res.status(400).json({ error: `Receipt amount must be between ₹1 and the planned fee ₹${t.fee_amount.toLocaleString("en-IN")} for year ${t.year_no}` });
+    const doc = await documents.addDocument({ buffer: req.file.buffer, filename: req.file.originalname, mime: req.file.mimetype, docType: "FEE_RECEIPT", memberId: app.member_id, applicationId: app.application_id, by: req.user.sub });
+    db.prepare("UPDATE loan_tranches SET status='RECEIPT_SUBMITTED', claimed_amount=?, receipt_cid=?, receipt_filename=?, receipt_at=? WHERE id=?").run(amount, doc.cid, doc.filename, new Date().toISOString(), t.id);
+    log(req.user.sub, "borrower", "FEE_RECEIPT_SUBMITTED", { appId: app.application_id, year: t.year_no, amount });
+    res.status(201).json(staged.planView(getApp(app.application_id)));
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+// lender: pay out the year (amount = receipt amount, never above the planned fee or the sanction)
+router.post("/:id/tranches/:year/disburse", requireRole("lender"), async (req, res) => {
+  try {
+    const app = loadApp(req, res); if (!app) return;
+    const t = tranche(req, res, app); if (!t) return;
+    if (t.status !== "RECEIPT_SUBMITTED") return res.status(409).json({ error: `Year ${t.year_no}: ${t.status === "PLANNED" ? "the borrower has not submitted the fee receipt yet" : "already paid out"}` });
+    const view = staged.planView(app);
+    const amt = view.tranches.find((x) => x.year_no === t.year_no).payable_now;
+    if (!(amt > 0)) return res.status(409).json({ error: "Nothing left to disburse within the sanctioned amount" });
+    const m = db.prepare("SELECT wallet_address FROM members WHERE member_id=?").get(app.member_id);
+    await ledger.ensureAnchored(app.application_id);
+    const key = `${app.application_id}-Y${t.year_no}`;
+    await chain.syncLoan({ application_id: key, approved_amount: amt, requested_tenure_months: app.requested_tenure_months, status: "APPROVED" }, m.wallet_address);
+    const tx = await chain.disburse(key, amt);
+    const now = new Date().toISOString();
+    db.prepare("UPDATE loan_tranches SET status='DISBURSED', disbursed_amount=?, disbursed_at=?, tx_hash=? WHERE id=?").run(amt, now, tx.txHash, t.id);
+    const total = staged.tranchesOf(app.application_id).reduce((a, x) => a + (x.disbursed_amount || 0), 0);
+    db.prepare("UPDATE loan_applications SET status='DISBURSED', disbursed_amount=?, disbursed_at=COALESCE(disbursed_at, ?) WHERE application_id=?").run(total, now, app.application_id);
+    const ev = await ledger.record(app.application_id, "TRANCHE_DISBURSED", t.id);
+    log(req.user.email, "lender", "TRANCHE_DISBURSED", { appId: app.application_id, year: t.year_no, amt, tx: tx.txHash });
+    const credit = await sms.notifyCredit(app.member_id, amt, app.application_id, `year ${t.year_no} fees`).catch(() => null);
+    res.json({ plan: staged.planView(getApp(app.application_id)), tx, event: ev, sms: credit && { status: credit.status }, note: `Year ${t.year_no}: ₹${amt.toLocaleString("en-IN")} sent as ${amt} gwei test ETH to ${m.wallet_address}` });
+  } catch (e) { console.error(e); res.status(e.status || 409).json({ error: chain.revertReason(e) }); }
+});
+
+// borrower: prove the fee was actually paid to the college (unlocks the next year once the lender verifies)
+router.post("/:id/tranches/:year/proof", requireRole("borrower"), upload.single("file"), async (req, res) => {
+  try {
+    const app = loadApp(req, res); if (!app) return;
+    const t = tranche(req, res, app); if (!t) return;
+    if (t.status !== "DISBURSED") return res.status(409).json({ error: t.status === "PLANNED" || t.status === "RECEIPT_SUBMITTED" ? "Money for this year has not been paid out yet" : `Year ${t.year_no} is already ${t.status}` });
+    if (!req.file) return res.status(400).json({ error: "Attach the college's payment receipt / bill showing this year's fee was paid" });
+    const doc = await documents.addDocument({ buffer: req.file.buffer, filename: req.file.originalname, mime: req.file.mimetype, docType: "FEE_PAYMENT_PROOF", memberId: app.member_id, applicationId: app.application_id, by: req.user.sub });
+    db.prepare("UPDATE loan_tranches SET status='PROOF_SUBMITTED', proof_cid=?, proof_filename=?, proof_at=? WHERE id=?").run(doc.cid, doc.filename, new Date().toISOString(), t.id);
+    log(req.user.sub, "borrower", "FEE_PROOF_SUBMITTED", { appId: app.application_id, year: t.year_no });
+    res.status(201).json(staged.planView(getApp(app.application_id)));
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+// lender: confirm the payment bill -> next year unlocks
+router.post("/:id/tranches/:year/verify", requireRole("lender"), (req, res) => {
+  const app = loadApp(req, res); if (!app) return;
+  const t = tranche(req, res, app); if (!t) return;
+  if (t.status !== "PROOF_SUBMITTED") return res.status(409).json({ error: "No payment bill to verify for this year" });
+  db.prepare("UPDATE loan_tranches SET status='COMPLETED', verified_by=?, verified_at=? WHERE id=?").run(req.user.email, new Date().toISOString(), t.id);
+  log(req.user.email, "lender", "FEE_PROOF_VERIFIED", { appId: app.application_id, year: t.year_no });
+  res.json(staged.planView(getApp(app.application_id)));
 });
 
 // ---------- RE-SCORE (when AI service was down) ----------

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, inr } from "../api.js";
 import { Empty, ErrorBox, Modal, RiskBadge, Section, Spinner, Stat, StatusBadge, Tabs } from "../components/ui.jsx";
+import SmsInbox from "../components/SmsInbox.jsx";
 import ApplicationDetail from "../components/ApplicationDetail.jsx";
 
 const FILTERS = [["PENDING", "Pending review"], ["APPROVED", "Approved"], ["DISBURSED", "Repayment tracking"], ["REPAID", "Repaid"], ["REJECTED", "Rejected"], ["", "All"]];
@@ -96,6 +97,7 @@ export default function LenderDashboard() {
           </div>
         )}
       </Section>
+      <Section title="SMS inbox — payment credited alerts &amp; OTPs"><SmsInbox /></Section>
       <FailureDemo />
       {open && <Modal title="Application review" wide onClose={() => setOpen(null)}><ApplicationDetail id={open} role="lender" onChanged={load} /></Modal>}
     </div>

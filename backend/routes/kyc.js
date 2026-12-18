@@ -1,0 +1,190 @@
+// Live capture + address check, face enrolment, SMS inbox, QR payments and video KYC
+const express = require("express");
+const crypto = require("crypto");
+const { db, log } = require("../database");
+const { authenticate, requireRole } = require("../middleware/auth");
+const lockout = require("../middleware/lockout");
+const documents = require("../services/documents");
+const chain = require("../services/blockchain");
+const ledger = require("../services/ledger");
+const kyc = require("../services/kyc");
+const sms = require("../services/sms");
+const repayment = require("../services/repay");
+
+const router = express.Router();
+router.use(authenticate);
+const getApp = (id) => db.prepare("SELECT * FROM loan_applications WHERE application_id=?").get(id);
+const inr = (n) => "Rs." + Math.round(n || 0).toLocaleString("en-IN");
+const canView = (u, app) => u.role !== "borrower" || app.member_id === u.sub;
+
+// ---------- live capture (selfie + GPS) ----------
+router.get("/kyc/status", requireRole("borrower"), (req, res) => res.json(kyc.status(req.user.sub)));
+
+router.post("/kyc/capture", requireRole("borrower"), lockout.limit("kyc-capture", 20), async (req, res) => {
+  try {
+    const image = String(req.body.image || "");
+    if (!/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(image)) return res.status(400).json({ error: "Live capture must be a JPEG or PNG photo" });
+    if (image.length > 1_500_000) return res.status(400).json({ error: "Photo is too large" });
+    const lat = Number(req.body.lat), lon = Number(req.body.lon);
+    const hasGps = Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && req.body.lat !== null && req.body.lat !== "";
+    const m = db.prepare("SELECT * FROM members WHERE member_id=?").get(req.user.sub);
+    const buf = Buffer.from(image.split(",")[1], "base64");
+    const mime = image.startsWith("data:image/png") ? "image/png" : "image/jpeg";
+    const doc = await documents.addDocument({ buffer: buf, filename: `live_capture_${m.member_id}_${Date.now()}.${mime === "image/png" ? "png" : "jpg"}`, mime, docType: "LIVE_CAPTURE", memberId: m.member_id, by: m.member_id });
+    const ac = hasGps ? kyc.addressCheck(m, lat, lon) : { match: null, distance_km: null, note: "Location permission not given - address not checked" };
+    const id = db.prepare("INSERT INTO live_captures (member_id,cid,lat,lon,accuracy_m,registered_city,distance_km,address_match,location_note,captured_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(m.member_id, doc.cid, hasGps ? lat : null, hasGps ? lon : null, Number(req.body.accuracy) || null, m.city, ac.distance_km, ac.match === null ? null : ac.match ? 1 : 0, ac.note, new Date().toISOString()).lastInsertRowid;
+    if (ac.match === true) db.prepare("UPDATE members SET address_verified=1 WHERE member_id=?").run(m.member_id);
+    if (ac.match === false) db.prepare("UPDATE members SET address_verified=0 WHERE member_id=?").run(m.member_id);
+    let faceMsg = null;
+    if (req.body.descriptor !== undefined && req.body.descriptor !== null) {
+      if (!kyc.validDescriptor(req.body.descriptor)) return res.status(400).json({ error: "Face data is invalid" });
+      db.prepare("INSERT INTO face_templates (member_id,descriptor_json,enrolled_at,capture_id) VALUES (?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET descriptor_json=excluded.descriptor_json,enrolled_at=excluded.enrolled_at,capture_id=excluded.capture_id")
+        .run(m.member_id, JSON.stringify(req.body.descriptor), new Date().toISOString(), id);
+      faceMsg = "Face enrolled (only a 128-number template is kept, not a second photo)";
+    }
+    log(m.member_id, "borrower", "LIVE_CAPTURE", { cid: doc.cid, address_match: ac.match, distance_km: ac.distance_km, face_enrolled: !!faceMsg });
+    res.status(201).json({ ok: true, cid: doc.cid, address: ac, face: faceMsg, status: kyc.status(m.member_id) });
+  } catch (e) { console.error(e); res.status(500).json({ error: "Could not save the live capture" }); }
+});
+
+// borrower removes their face template (right to delete biometric data)
+router.delete("/kyc/face", requireRole("borrower"), (req, res) => {
+  db.prepare("DELETE FROM face_templates WHERE member_id=?").run(req.user.sub);
+  log(req.user.sub, "borrower", "FACE_DELETED", {});
+  res.json({ ok: true });
+});
+
+// ---------- SMS inbox ----------
+router.get("/sms", (req, res) => {
+  const rows = req.user.role === "borrower"
+    ? db.prepare("SELECT * FROM sms_outbox WHERE member_id=? ORDER BY id DESC LIMIT 50").all(req.user.sub)
+    : req.user.role === "lender" || req.user.role === "admin"
+      ? db.prepare("SELECT * FROM sms_outbox ORDER BY id DESC LIMIT 100").all()
+      : null;
+  if (!rows) return res.status(403).json({ error: "Not allowed" });
+  res.json({ messages: rows, quota: sms.quota() });
+});
+
+// Lender presses "Send SMS" on an approved / paid-out loan: the borrower's mobile gets the credit message (max SMS_FREE_QUOTA per demo)
+router.post("/sms/credit", requireRole("lender"), lockout.limit("sms-credit", 30), async (req, res) => {
+  const app = getApp(String(req.body.application_id || ""));
+  if (!app) return res.status(404).json({ error: "Application not found" });
+  if (!["APPROVED", "APPROVED_WITH_CONDITIONS", "DISBURSED"].includes(app.status)) return res.status(409).json({ error: `Nothing to notify: this application is ${app.status}. Approve it first.` });
+  const m = db.prepare("SELECT phone, full_name FROM members WHERE member_id=?").get(app.member_id);
+  if (!m?.phone) return res.status(409).json({ error: "The borrower has no mobile number on file" });
+  const paidOut = app.status === "DISBURSED";
+  const amount = paidOut ? (app.disbursed_amount || app.approved_amount || app.requested_amount) : (app.approved_amount || app.requested_amount);
+  // only a paid-out loan is "credited"; an approved loan gets an approval notice (not counted against the credit-SMS quota)
+  const r = paidOut ? await sms.notifyCredit(app.member_id, amount, app.application_id)
+    : await sms.send({ to: m.phone, memberId: app.member_id, kind: "INFO", body: `FinChain: your loan ${app.application_id} of ${inr(amount)} is approved. It will be credited to your wallet once the lender disburses it.` });
+  log(req.user.email, "lender", "SMS_CREDIT_NOTICE", { appId: app.application_id, status: r.status });
+  res.json({ ok: r.status !== "LIMIT_REACHED" && r.status !== "FAILED", result: r.status, kind: paidOut ? "CREDITED" : "APPROVED", amount, to: m.phone.replace(/\d(?=\d{2})/g, (d, i) => (i > 3 ? "*" : d)), provider: r.provider, quota: sms.quota(),
+    ...(r.status === "LIMIT_REACHED" ? { error: `SMS limit reached (${sms.QUOTA}). No more credit messages can be sent.` } : {}) });
+});
+
+// ---------- QR payments ----------
+const PAY_TTL_MS = 15 * 60_000;
+router.post("/pay/create", requireRole("lender", "borrower"), lockout.limit("pay-create", 30), (req, res) => {
+  const app = getApp(String(req.body.application_id || ""));
+  if (!app) return res.status(404).json({ error: "Application not found" });
+  if (!canView(req.user, app)) return res.status(403).json({ error: "Not your application" });
+  if (!["DISBURSED"].includes(app.status)) return res.status(409).json({ error: `Only an active (disbursed) loan can be paid. This one is ${app.status}.` });
+  const amount = Math.round(Number(req.body.amount) || repayment.defaultEmi(app));
+  if (!(amount > 0)) return res.status(400).json({ error: "Invalid amount" });
+  const token = crypto.randomBytes(16).toString("hex");
+  const now = Date.now();
+  db.prepare("INSERT INTO pay_requests (token,application_id,amount,created_by,created_at,expires_at) VALUES (?,?,?,?,?,?)")
+    .run(token, app.application_id, amount, req.user.email || req.user.sub, new Date(now).toISOString(), new Date(now + PAY_TTL_MS).toISOString());
+  res.status(201).json({ token, payload: `finchain://pay/${token}`, application_id: app.application_id, amount, expires_at: new Date(now + PAY_TTL_MS).toISOString() });
+});
+
+const payRow = (token) => db.prepare("SELECT * FROM pay_requests WHERE token=?").get(String(token || "").replace(/^finchain:\/\/pay\//, "").trim());
+
+router.get("/pay/:token", (req, res) => {
+  const p = payRow(req.params.token);
+  if (!p) return res.status(404).json({ error: "Unknown payment code" });
+  const app = getApp(p.application_id);
+  if (!canView(req.user, app)) return res.status(403).json({ error: "This payment code is for another borrower's loan" });
+  const expired = new Date(p.expires_at) < new Date();
+  res.json({ token: p.token, application_id: p.application_id, amount: p.amount, status: p.status === "PENDING" && expired ? "EXPIRED" : p.status, expires_at: p.expires_at,
+    loan_purpose: app.loan_purpose, remaining_hint: Math.max(0, (app.approved_amount || app.requested_amount) - (app.repaid_amount || 0)) });
+});
+
+router.post("/pay/:token/confirm", requireRole("borrower"), lockout.limit("pay-confirm", 30), async (req, res) => {
+  const p = payRow(req.params.token);
+  if (!p) return res.status(404).json({ error: "Unknown payment code" });
+  const app = getApp(p.application_id);
+  if (app.member_id !== req.user.sub) return res.status(403).json({ error: "This payment code is for another borrower's loan" });
+  if (p.status !== "PENDING") return res.status(409).json({ error: `This payment code was already ${p.status.toLowerCase()}` });
+  if (new Date(p.expires_at) < new Date()) { db.prepare("UPDATE pay_requests SET status='EXPIRED' WHERE id=?").run(p.id); return res.status(409).json({ error: "This payment code has expired" }); }
+  // claim the code first so a double-tap cannot pay twice
+  const claim = db.prepare("UPDATE pay_requests SET status='PROCESSING' WHERE id=? AND status='PENDING'").run(p.id);
+  if (!claim.changes) return res.status(409).json({ error: "This payment code is already being used" });
+  try {
+    const { rid, loan, tx, ev } = await repayment.applyRepayment(app, Math.round(p.amount), req.user);
+    db.prepare("UPDATE pay_requests SET status='PAID', paid_at=?, paid_by=?, repayment_id=? WHERE id=?").run(new Date().toISOString(), req.user.sub, rid, p.id);
+    const lender = db.prepare("SELECT id, phone FROM users WHERE role='lender' AND phone IS NOT NULL ORDER BY id LIMIT 1").get();
+    const m = db.prepare("SELECT phone, full_name FROM members WHERE member_id=?").get(app.member_id);
+    const after = loan.remaining;
+    const lenderSms = lender ? await sms.send({ to: lender.phone, userId: lender.id, kind: "CREDIT",
+      body: `FinChain: ${inr(p.amount)} credited for loan ${app.application_id} from ${m.full_name} (${app.member_id}). Balance left ${inr(after)}. Txn ${tx.txHash.slice(0, 10)}...` }) : null;
+    const borrowerSms = await sms.send({ to: m.phone, memberId: app.member_id, kind: "INFO", body: `FinChain: payment of ${inr(p.amount)} received for loan ${app.application_id}. Remaining ${inr(after)}. Thank you!` });
+    res.json({ ok: true, repayment: { id: rid, amount: p.amount, remaining: after }, tx, event: ev, sms: { lender: lenderSms, borrower: borrowerSms, quota: sms.quota() } });
+  } catch (e) {
+    db.prepare("UPDATE pay_requests SET status='PENDING' WHERE id=? AND status='PROCESSING'").run(p.id); // nothing was recorded; allow a retry
+    const reason = chain.revertReason(e);
+    res.status(e.status || 409).json({ error: `Smart contract reverted: ${reason}`, reason, reverted: true });
+  }
+});
+
+// ---------- video KYC call (Jitsi) ----------
+const callOf = (appId) => db.prepare("SELECT * FROM video_calls WHERE application_id=? ORDER BY id DESC LIMIT 1").get(appId);
+const callView = (c) => !c ? null : ({ id: c.id, application_id: c.application_id, room: c.room, status: c.status, started_by: c.started_by, started_at: c.started_at,
+  borrower_joined_at: c.borrower_joined_at, completed_by: c.completed_by, completed_at: c.completed_at, note: c.note, url: `https://meet.jit.si/${c.room}` });
+
+router.get("/video/:appId", (req, res) => {
+  const app = getApp(req.params.appId);
+  if (!app) return res.status(404).json({ error: "Application not found" });
+  if (!canView(req.user, app)) return res.status(403).json({ error: "Not your application" });
+  if (req.user.role === "auditor") return res.status(403).json({ error: "Not allowed" });
+  res.json({ call: callView(callOf(app.application_id)) });
+});
+
+router.post("/video/:appId/start", requireRole("admin", "lender"), (req, res) => {
+  const app = getApp(req.params.appId);
+  if (!app) return res.status(404).json({ error: "Application not found" });
+  if (app.status !== "PENDING") return res.status(409).json({ error: `Application already ${app.status}` });
+  const cur = callOf(app.application_id);
+  if (cur && cur.status !== "COMPLETED") return res.json({ call: callView(cur) });
+  const room = `FinChainForge-${app.application_id}-${crypto.randomBytes(5).toString("hex")}`; // unguessable room name
+  const id = db.prepare("INSERT INTO video_calls (application_id,room,status,started_by,started_at) VALUES (?,?,'STARTED',?,?)").run(app.application_id, room, req.user.email, new Date().toISOString()).lastInsertRowid;
+  log(req.user.email, req.user.role, "VIDEO_KYC_STARTED", { appId: app.application_id });
+  res.status(201).json({ call: callView(db.prepare("SELECT * FROM video_calls WHERE id=?").get(id)) });
+});
+
+router.post("/video/:appId/join", requireRole("borrower"), (req, res) => {
+  const app = getApp(req.params.appId);
+  if (!app || app.member_id !== req.user.sub) return res.status(403).json({ error: "Not your application" });
+  const c = callOf(app.application_id);
+  if (!c || c.status === "COMPLETED") return res.status(409).json({ error: "No video call is waiting. The officer will start one." });
+  if (!c.borrower_joined_at) db.prepare("UPDATE video_calls SET borrower_joined_at=? WHERE id=?").run(new Date().toISOString(), c.id);
+  log(req.user.sub, "borrower", "VIDEO_KYC_JOINED", { appId: app.application_id });
+  res.json({ call: callView(callOf(app.application_id)) });
+});
+
+router.post("/video/:appId/complete", requireRole("admin", "lender"), (req, res) => {
+  const app = getApp(req.params.appId);
+  if (!app) return res.status(404).json({ error: "Application not found" });
+  const c = callOf(app.application_id);
+  if (!c) return res.status(409).json({ error: "Start the video call first" });
+  if (c.status === "COMPLETED") return res.json({ call: callView(c) });
+  if (!c.borrower_joined_at) return res.status(409).json({ error: "The borrower has not joined the call yet" });
+  const note = String(req.body.note || "").trim().slice(0, 500);
+  if (!note) return res.status(400).json({ error: "Write a short note on what you verified in the call" });
+  db.prepare("UPDATE video_calls SET status='COMPLETED', completed_by=?, completed_at=?, note=? WHERE id=?").run(req.user.email, new Date().toISOString(), note, c.id);
+  log(req.user.email, req.user.role, "VIDEO_KYC_COMPLETED", { appId: app.application_id });
+  res.json({ call: callView(callOf(app.application_id)) });
+});
+
+module.exports = router;

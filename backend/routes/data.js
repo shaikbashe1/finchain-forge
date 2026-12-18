@@ -5,7 +5,7 @@ const { authenticate, requireRole } = require("../middleware/auth");
 const chain = require("../services/blockchain");
 
 const router = express.Router();
-router.use(authenticate);
+router.use(["/me", "/members", "/admin"], authenticate);
 
 const bools = (m) => ({ ...m, id_verified: !!m.id_verified, address_verified: !!m.address_verified, income_verified: !!m.income_verified });
 const fraudSet = () => new Set(db.prepare("SELECT masked_aadhaar FROM members GROUP BY masked_aadhaar HAVING COUNT(*)>1").all().map((r) => r.masked_aadhaar));
@@ -63,6 +63,20 @@ router.get("/admin/stats", requireRole("admin", "lender", "auditor"), async (req
     duplicate_aadhaar_groups: fr.map((f) => ({ aadhaar: f.masked_aadhaar, members: f.members.split(","), count: f.n })),
     blockchain: await chain.status(),
   });
+});
+
+router.get("/admin/chain-events", requireRole("admin", "auditor"), (req, res) => {
+  const total = db.prepare("SELECT COUNT(*) c FROM chain_events").get().c;
+  const events = db.prepare(`SELECT id, chain_key, idx, event_type, data_hash, tx_hash, block_number, block_ts, created_at
+    FROM chain_events ORDER BY id DESC LIMIT ?`).all(Math.min(Number(req.query.limit) || 200, 500));
+  res.json({ total, events });
+});
+
+router.get("/admin/documents", requireRole("admin", "auditor", "lender"), (req, res) => {
+  const total = db.prepare("SELECT COUNT(*) c FROM documents").get().c;
+  const documents = db.prepare(`SELECT d.id, d.cid, d.filename, d.doc_type, d.size, d.member_id, d.application_id, d.uploaded_at, m.full_name
+    FROM documents d LEFT JOIN members m ON m.member_id = d.member_id ORDER BY d.id DESC LIMIT ?`).all(Math.min(Number(req.query.limit) || 300, 500));
+  res.json({ total, documents });
 });
 
 router.get("/admin/activity", requireRole("admin", "auditor"), (req, res) => {

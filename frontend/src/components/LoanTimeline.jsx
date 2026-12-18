@@ -9,6 +9,8 @@ const META = {
   DISBURSEMENT: ["Loan disbursed (test ETH)", "💸", "bg-emerald-500"],
   REPAYMENT: ["Repayment made", "↩️", "bg-teal-500"],
   DOCUMENT_UPLOADED: ["Document stored on IPFS", "📄", "bg-sky-500"],
+  SIGNATURE_SAVED: ["Handwritten signature anchored", "✍️", "bg-fuchsia-500"],
+  TRANCHE_DISBURSED: ["Year-wise payout (test ETH)", "🎓", "bg-emerald-600"],
   CUSTOM: ["Custom note", "🗒️", "bg-slate-500"],
 };
 

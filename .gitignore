@@ -15,3 +15,7 @@ dist/
 *.log
 backend/keys/
 backend/contract-config.json
+*.err
+
+.env.*
+!.env.example

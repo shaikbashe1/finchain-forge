@@ -1,7 +1,13 @@
-// Tiny fetch wrapper - token lives in localStorage
+// Tiny fetch wrapper. The login token lives in an httpOnly cookie (JavaScript cannot read it); localStorage only keeps the display profile.
 const KEY = "finchain_session";
 export const getSession = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
-export const setSession = (s) => (s ? localStorage.setItem(KEY, JSON.stringify(s)) : localStorage.removeItem(KEY));
+export const setSession = (s) => {
+  if (!s) return localStorage.removeItem(KEY);
+  const { token, ...safe } = s; // never keep the token where scripts can read it
+  localStorage.setItem(KEY, JSON.stringify(safe));
+};
+export const setNotice = (msg) => sessionStorage.setItem("finchain_notice", msg);
+export const takeNotice = () => { const m = sessionStorage.getItem("finchain_notice"); sessionStorage.removeItem("finchain_notice"); return m; };
 
 async function request(path, { method = "GET", body, form } = {}) {
   const s = getSession();
@@ -10,14 +16,14 @@ async function request(path, { method = "GET", body, form } = {}) {
   if (body) headers["Content-Type"] = "application/json";
   let res;
   try {
-    res = await fetch(`/api${path}`, { method, headers, body: form || (body ? JSON.stringify(body) : undefined) });
+    res = await fetch(`/api${path}`, { method, headers, credentials: "same-origin", body: form || (body ? JSON.stringify(body) : undefined) });
   } catch {
     throw Object.assign(new Error("Cannot reach the backend on port 5000. Is `node server.js` running?"), { status: 0 });
   }
   const ct = res.headers.get("content-type") || "";
   const data = ct.includes("json") ? await res.json() : await res.blob();
   if (!res.ok) {
-    if (res.status === 401 && s && !path.startsWith("/auth/")) { setSession(null); window.location.href = "/login"; }
+    if (res.status === 401 && s && !path.startsWith("/auth/")) { setNotice("Your session has ended. Please log in again."); setSession(null); window.location.href = "/login"; }
     throw Object.assign(new Error(data?.error || `Request failed (${res.status})`), { status: res.status, data });
   }
   return data;
@@ -25,13 +31,13 @@ async function request(path, { method = "GET", body, form } = {}) {
 export const api = {
   get: (p) => request(p),
   post: (p, body) => request(p, { method: "POST", body: body || {} }),
+  del: (p) => request(p, { method: "DELETE" }),
   upload: (p, form) => request(p, { method: "POST", form }),
 };
 
-/** Open an IPFS document (needs auth header, so fetch as blob) */
-export async function openCid(cid) {
-  const blob = await api.get(`/ipfs/retrieve/${cid}`);
-  window.open(URL.createObjectURL(blob), "_blank");
+/** Show an IPFS document in the in-app viewer (works without a browser PDF plugin) */
+export function openCid(cid, filename) {
+  window.dispatchEvent(new CustomEvent("open-doc", { detail: { cid, filename } }));
 }
 export async function downloadCid(cid, filename) {
   const blob = await api.get(`/ipfs/retrieve/${cid}`);

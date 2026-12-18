@@ -61,9 +61,10 @@ function addColumn(table, col, type) {
   if (!hasColumn(table, col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
 }
 
+const clip = (v, n) => { const t = String(v ?? ""); return t.length > n ? t.slice(0, n) + "…" : t; }; // attacker-supplied text must not bloat the log
 function log(actor, role, action, detail) {
   db.prepare("INSERT INTO activity_log (ts, actor, role, action, detail) VALUES (?,?,?,?,?)")
-    .run(new Date().toISOString(), actor || "system", role || "system", action, typeof detail === "string" ? detail : JSON.stringify(detail ?? {}));
+    .run(new Date().toISOString(), clip(actor || "system", 120), clip(role || "system", 40), clip(action, 60), clip(typeof detail === "string" ? detail : JSON.stringify(detail ?? {}), 1000));
 }
 
 function createSupportTables() {
@@ -145,6 +146,33 @@ function assignWallets() {
   console.log(`[db] Assigned ${missing.length} wallet addresses`);
 }
 
+function migrateLoanColumns() {
+  for (const [c, t] of [["course_years", "INTEGER"], ["total_course_cost", "REAL"], ["interest_rate", "REAL"], ["emi_with_interest", "REAL"], ["total_repayable", "REAL"], ["staged", "INTEGER DEFAULT 0"], ["fee_schedule_json", "TEXT"]]) addColumn("loan_applications", c, t);
+  db.exec(`CREATE TABLE IF NOT EXISTS loan_tranches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, application_id TEXT, year_no INTEGER, fee_amount REAL, status TEXT DEFAULT 'PLANNED',
+    claimed_amount REAL, receipt_cid TEXT, receipt_filename TEXT, receipt_at TEXT,
+    disbursed_amount REAL, disbursed_at TEXT, tx_hash TEXT, proof_cid TEXT, proof_filename TEXT, proof_at TEXT, verified_by TEXT, verified_at TEXT,
+    UNIQUE(application_id, year_no));`);
+}
+
+/** KYC (live capture, face), SMS outbox, QR payment requests, video KYC calls. */
+function migrateKycTables() {
+  for (const [c, t] of [["phone_verified", "INTEGER DEFAULT 0"], ["auth_provider", "TEXT"], ["google_email", "TEXT"]]) addColumn("members", c, t);
+  addColumn("users", "phone", "TEXT");
+  addColumn("users", "notify_email", "TEXT"); // where staff login codes go (set LENDER_GMAIL / ADMIN_GMAIL / AUDITOR_GMAIL in backend/.env)
+  for (const role of ["lender", "admin", "auditor"]) { const g = process.env[role.toUpperCase() + "_GMAIL"]; if (g) db.prepare("UPDATE users SET notify_email=? WHERE role=?").run(g.trim(), role); }
+  db.prepare("UPDATE users SET phone='+91-9000000001' WHERE phone IS NULL AND role='lender'").run(); // demo number that receives 'amount credited' alerts
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS live_captures (id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT, cid TEXT, lat REAL, lon REAL, accuracy_m REAL,
+      registered_city TEXT, distance_km REAL, address_match INTEGER, location_note TEXT, captured_at TEXT);
+    CREATE TABLE IF NOT EXISTS face_templates (member_id TEXT PRIMARY KEY, descriptor_json TEXT, enrolled_at TEXT, capture_id INTEGER);
+    CREATE TABLE IF NOT EXISTS sms_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, to_phone TEXT, member_id TEXT, user_id INTEGER, kind TEXT, body TEXT, status TEXT, provider TEXT, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS pay_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT UNIQUE, application_id TEXT, amount REAL, status TEXT DEFAULT 'PENDING',
+      created_by TEXT, created_at TEXT, expires_at TEXT, paid_at TEXT, paid_by TEXT, repayment_id INTEGER);
+    CREATE TABLE IF NOT EXISTS video_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, application_id TEXT, room TEXT, status TEXT DEFAULT 'STARTED',
+      started_by TEXT, started_at TEXT, borrower_joined_at TEXT, completed_by TEXT, completed_at TEXT, note TEXT);`);
+}
+
 function init() {
   createSupportTables();
   const seeded = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='members'").get()
@@ -152,7 +180,9 @@ function init() {
     && hasColumn("loan_applications", "status");
   if (!seeded) seedFromCsv();
   else console.log("[db] Existing database found - skipping CSV seed (delete backend/finchain.db to reseed)");
+  migrateLoanColumns();
   seedUsers();
+  migrateKycTables();
   assignWallets();
   return db;
 }

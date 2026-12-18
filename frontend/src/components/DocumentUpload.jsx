@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { api } from "../api.js";
 import { ErrorBox, Hash } from "./ui.jsx";
 
-const TYPES = [["AADHAAR", "Aadhaar card"], ["SALARY_SLIP", "Salary slip"], ["BANK_STATEMENT", "Bank statement"], ["OTHER", "Other"]];
+const TYPES = [["AADHAAR", "Aadhaar card"], ["SALARY_SLIP", "Salary slip"], ["BANK_STATEMENT", "Bank statement"], ["FEE_STRUCTURE", "Fee structure / admission letter"], ["QUOTATION", "Quotation / estimate (vendor, dealer, contractor)"], ["MEDICAL_ESTIMATE", "Hospital estimate / medical bill"], ["BUSINESS_PROOF", "Business proof (GST / registration)"], ["DEBT_STATEMENT", "Existing loans statement"], ["OTHER", "Other"]];
 
 export default function DocumentUpload({ applicationId, onUploaded }) {
   const ref = useRef();

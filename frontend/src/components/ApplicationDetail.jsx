@@ -7,23 +7,30 @@ import CibilReport from "./CibilReport.jsx";
 import TransactionHistory from "./TransactionHistory.jsx";
 import LoanTimeline from "./LoanTimeline.jsx";
 import DocumentUpload from "./DocumentUpload.jsx";
+import SmsNotify from "./SmsNotify.jsx";
+import VideoKyc from "./VideoKyc.jsx";
+import { ShowQr } from "./PayQr.jsx";
+import StagedPlan, { LoanTerms } from "./StagedPlan.jsx";
 
 const REJECT_REASONS = [
   "CIBIL score below acceptable threshold", "EMI burden exceeds safe limit of income", "Multiple past defaults on credit record",
   "Existing debt too high relative to income", "Insufficient employment stability", "Identity / income verification incomplete",
   "Requested amount too high relative to income", "Negative disposable income after EMIs", "Other (see note)",
 ];
-const DOC_LABEL = { AADHAAR: "Aadhaar card", SALARY_SLIP: "Salary slip", LOAN_AGREEMENT: "Loan agreement", BANK_STATEMENT: "Bank statement", OTHER: "Other" };
+const DOC_LABEL = { FEE_STRUCTURE: "Fee structure", FEE_RECEIPT: "Fee receipt", FEE_PAYMENT_PROOF: "Fee payment bill", QUOTATION: "Quotation / estimate", MEDICAL_ESTIMATE: "Hospital estimate", BUSINESS_PROOF: "Business proof", DEBT_STATEMENT: "Existing loans statement", AADHAAR: "Aadhaar card", SALARY_SLIP: "Salary slip", LOAN_AGREEMENT: "Loan agreement", BANK_STATEMENT: "Bank statement", OTHER: "Other" };
 
 function Actions({ data, role, reload }) {
   const a = data.application;
-  const emi = Math.round((a.approved_amount || a.requested_amount) / a.requested_tenure_months);
+  const emi = a.emi_with_interest ? Math.round(a.emi_with_interest) : Math.round((a.approved_amount || a.requested_amount) / a.requested_tenure_months);
   const [amt, setAmt] = useState(a.requested_amount);
   const [reasonSel, setReasonSel] = useState(REJECT_REASONS[0]);
   const [note, setNote] = useState("");
   const [repay, setRepay] = useState(emi);
   const [kind, setKind] = useState("not_disbursed");
   const [busy, setBusy] = useState("");
+  const [cl, setCl] = useState(null);
+  const [apprNote, setApprNote] = useState("");
+  useEffect(() => { if (role === "lender" && a.status === "PENDING" && a.source === "platform") api.get(`/loans/${a.application_id}/checklist`).then(setCl).catch(() => setCl(null)); }, [role, a.application_id, a.status, a.source]);
   const [msg, setMsg] = useState(null);
   const [err, setErr] = useState("");
 
@@ -51,13 +58,23 @@ function Actions({ data, role, reload }) {
   return (
     <div className="space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
       <h4 className="text-sm font-bold text-slate-800">Lender actions</h4>
+      {a.status === "PENDING" && cl && (
+        <div className="rounded-lg bg-white p-3 ring-1 ring-slate-200" aria-label="Approval checklist">
+          <div className="mb-2 text-sm font-bold">Approval checklist {cl.ok ? <span className="text-emerald-700">- all requirements met</span> : <span className="text-red-700">- requirements NOT met</span>}</div>
+          <ul className="space-y-1 text-sm">{cl.items.map((i) => (
+            <li key={i.key} className={i.ok ? "text-emerald-800" : i.blocking ? "text-red-700" : "text-amber-700"}>
+              <b>{i.ok ? "✓" : i.blocking ? "✗" : "⚠"} {i.label}</b><div className="pl-5 text-xs text-slate-600">{i.detail}</div>
+            </li>))}</ul>
+        </div>
+      )}
       {a.status === "PENDING" && (
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2 rounded-lg bg-white p-3 ring-1 ring-emerald-200">
             <div className="text-sm font-semibold text-emerald-700">Approve</div>
             <label className="label" htmlFor="appr-amt">Approved amount (reduce for conditional approval)</label>
             <input id="appr-amt" type="number" className="input" value={amt} max={a.requested_amount} onChange={(e) => setAmt(e.target.value)} />
-            <button className="btn-success w-full" disabled={!!busy} onClick={() => run("approve", () => api.post(`/loans/${a.application_id}/decision`, { decision: "APPROVE", approved_amount: Number(amt) }))}>
+            <input aria-label="Approval note" className="input" placeholder={a.ml_risk_level === "High" ? "Reason for approving a HIGH-risk loan (required)" : "Approval note (optional)"} value={apprNote} onChange={(e) => setApprNote(e.target.value)} />
+            <button className="btn-success w-full" disabled={!!busy || (cl && !cl.ok)} onClick={() => run("approve", () => api.post(`/loans/${a.application_id}/decision`, { decision: "APPROVE", approved_amount: Number(amt), reason: apprNote }))}>
               {busy === "approve" ? "Recording on-chain…" : Number(amt) < a.requested_amount ? `Approve reduced ${inr(amt)}` : "Approve loan"}
             </button>
           </div>
@@ -75,7 +92,8 @@ function Actions({ data, role, reload }) {
           </div>
         </div>
       )}
-      {["APPROVED", "APPROVED_WITH_CONDITIONS"].includes(a.status) && (
+      {a.staged && ["APPROVED", "APPROVED_WITH_CONDITIONS", "DISBURSED"].includes(a.status) && <p className="text-sm text-slate-600">This is a year-wise education loan: pay out each year from the <b>Year-wise disbursement</b> panel above, after the student's fee receipt.</p>}
+      {!a.staged && ["APPROVED", "APPROVED_WITH_CONDITIONS"].includes(a.status) && (
         <button className="btn-primary" disabled={!!busy} onClick={() => run("disburse", () => api.post(`/loans/${a.application_id}/disburse`))}>
           {busy === "disburse" ? "Sending test ETH…" : `Disburse ${inr(a.approved_amount)} (test ETH)`}
         </button>
@@ -148,6 +166,11 @@ export default function ApplicationDetail({ id, role, onChanged }) {
 
       {tab === "overview" && (
         <div className="space-y-4">
+          <LoanTerms a={a} />
+          {a.source === "platform" && role !== "auditor" && <VideoKyc appId={a.application_id} role={role} status={a.status} />}
+          {role === "lender" && ["APPROVED", "APPROVED_WITH_CONDITIONS", "DISBURSED"].includes(a.status) && <SmsNotify appId={a.application_id} status={a.status} />}
+          {role === "lender" && a.status === "DISBURSED" && <ShowQr appId={a.application_id} defaultAmount={a.emi_with_interest ? Math.round(a.emi_with_interest) : Math.round((a.approved_amount || a.requested_amount) / a.requested_tenure_months)} />}
+          <StagedPlan app={a} role={role} onChanged={reload} />
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="card p-4"><RiskScoreCard app={a} /></div>
             <div className="card p-4">
@@ -216,7 +239,7 @@ export default function ApplicationDetail({ id, role, onChanged }) {
             {data.documents.map((d) => (
               <div key={d.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
                 <div><div className="font-semibold">{DOC_LABEL[d.doc_type] || d.doc_type}</div><div className="text-xs text-slate-500">{d.filename} · {d.size} B · CID <Hash value={d.cid} /></div></div>
-                <button className="btn-secondary" onClick={() => openCid(d.cid).catch((e) => setErr(e.message))}>Open from IPFS</button>
+                <button className="btn-secondary" onClick={() => openCid(d.cid, d.filename)}>View document</button>
               </div>
             ))}
           </div>
