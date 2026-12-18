@@ -4,6 +4,7 @@ import { api, fmtTime, inr, openCid } from "../api.js";
 import SmsInbox from "../components/SmsInbox.jsx";
 import { ReceiveQr } from "../components/PayQr.jsx";
 import { Badge, CibilBadge, ErrorBox, Hash, Modal, RiskBadge, Section, Spinner, Stat, StatusBadge, Tabs } from "../components/ui.jsx";
+import { FraudAlerts, PartnerReview, Statement } from "../components/Partner.jsx";
 import ApplicationDetail from "../components/ApplicationDetail.jsx";
 import { featureLabel } from "../components/ShapExplanation.jsx";
 
@@ -173,7 +174,7 @@ export default function AdminDashboard() {
   return (
     <div className="mx-auto max-w-7xl space-y-5 p-4">
       <h1 className="text-2xl font-extrabold text-slate-900">Admin console</h1>
-      <Tabs value={tab} onChange={setTab} tabs={[["overview", "Overview"], ["members", "Members"], ["loans", "Loans"], ["events", "On-chain events"], ["docs", "Documents"], ["activity", "Activity log"], ["sms", "SMS inbox"], ["model", "AI model"]]} />
+      <Tabs value={tab} onChange={setTab} tabs={[["overview", "Overview"], ["partners", "Partners"], ["money", "Money"], ["fraud", "Fraud"], ["members", "Members"], ["loans", "Loans"], ["events", "On-chain events"], ["docs", "Documents"], ["activity", "Activity log"], ["sms", "SMS inbox"], ["model", "AI model"]]} />
       <ErrorBox error={err} />
       {tab === "overview" && (s ? (
         <div className="space-y-5">
@@ -202,6 +203,9 @@ export default function AdminDashboard() {
             </Section>
           </div>
         </div>) : <Spinner />)}
+      {tab === "partners" && <Section title="Lender partner verification"><PartnerReview role="admin" /></Section>}
+      {tab === "money" && <Section title="Balance, profit share &amp; deductions"><Statement /></Section>}
+      {tab === "fraud" && <Section title="Fraud alerts"><FraudAlerts /></Section>}
       {tab === "members" && <Members />}
       {tab === "loans" && <Loans key={loanFilter} initialStatus={loanFilter} />}
       {tab === "events" && <ChainEvents />}

@@ -45,4 +45,4 @@ function status(memberId) {
     face: { enrolled: !!face, enrolled_at: face?.enrolled_at || null } };
 }
 
-module.exports = { CITY_COORDS, MAX_KM, distanceKm, addressCheck, FACE_THRESHOLD, validDescriptor, faceCompare, status };
+module.exports = { CITY_COORDS, MAX_KM, distanceKm, addressCheck, FACE_THRESHOLD, validDescriptor, faceDistance, faceCompare, status };

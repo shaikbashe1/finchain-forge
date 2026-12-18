@@ -21,7 +21,7 @@ async function request(path, { method = "GET", body, form } = {}) {
     throw Object.assign(new Error("Cannot reach the server. Please check your connection and try again."), { status: 0 });
   }
   const ct = res.headers.get("content-type") || "";
-  const isFile = /^(application\/pdf|image\/|application\/octet-stream)/.test(ct);
+  const isFile = /^(application\/pdf|image\/|audio\/|application\/octet-stream)/.test(ct);
   if (res.ok && !ct.includes("json") && !isFile) throw Object.assign(new Error("The server is not reachable right now. Please try again in a moment."), { status: 0 }); // e.g. the site's HTML came back instead of the API
   const data = ct.includes("json") ? await res.json() : await res.blob();
   if (!res.ok) {

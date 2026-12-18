@@ -11,6 +11,7 @@ import LoanEstimator from "../components/LoanEstimator.jsx";
 import LoanApplicationForm from "../components/LoanApplicationForm.jsx";
 import ApplicationDetail from "../components/ApplicationDetail.jsx";
 import ShapExplanation from "../components/ShapExplanation.jsx";
+import { BorrowerMoney } from "../components/Partner.jsx";
 import RiskScoreCard from "../components/RiskScoreCard.jsx";
 import DocumentUpload from "../components/DocumentUpload.jsx";
 import { useAuth } from "../auth.jsx";
@@ -134,6 +135,7 @@ export default function BorrowerDashboard() {
         </Section>
       </div>
 
+      <Section title="My balance &amp; payments (card / PhonePe)"><BorrowerMoney /></Section>
       <Section title="Estimate my loan approval"><LoanEstimator member={m} cibilScore={cibil.cibil_score} /></Section>
 
       <Section id="active-loans" title={`Active loans (${activeList.length})`}>

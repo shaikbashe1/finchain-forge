@@ -4,6 +4,7 @@ const eligibility = require("../services/eligibility");
 const staged = require("../services/staged");
 const repayment = require("../services/repay");
 const sms = require("../services/sms");
+const { requirePartner } = require("../services/partner");
 const multer = require("multer");
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 const { db, log } = require("../database");
@@ -191,7 +192,7 @@ router.get("/:id", async (req, res) => {
 });
 
 // ---------- LENDER DECISION ----------
-router.post("/:id/decision", requireRole("lender", "admin"), async (req, res) => {
+router.post("/:id/decision", requireRole("lender", "admin"), requirePartner, async (req, res) => {
   try {
     let app = getApp(req.params.id);
     if (!app) return res.status(404).json({ error: "Application not found" });
@@ -238,7 +239,7 @@ router.post("/:id/decision", requireRole("lender", "admin"), async (req, res) =>
 });
 
 // ---------- DISBURSE ----------
-router.post("/:id/disburse", requireRole("lender", "admin"), async (req, res) => {
+router.post("/:id/disburse", requireRole("lender", "admin"), requirePartner, async (req, res) => {
   try {
     const app = getApp(req.params.id);
     if (!app) return res.status(404).json({ error: "Application not found" });
@@ -311,7 +312,7 @@ router.post("/:id/tranches/:year/receipt", requireRole("borrower"), upload.singl
 });
 
 // lender: pay out the year (amount = receipt amount, never above the planned fee or the sanction)
-router.post("/:id/tranches/:year/disburse", requireRole("lender", "admin"), async (req, res) => {
+router.post("/:id/tranches/:year/disburse", requireRole("lender", "admin"), requirePartner, async (req, res) => {
   try {
     const app = loadApp(req, res); if (!app) return;
     const t = tranche(req, res, app); if (!t) return;

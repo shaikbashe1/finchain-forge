@@ -36,6 +36,9 @@ export default function ShapExplanation({ ml, max = 8 }) {
           </BarChart>
         </ResponsiveContainer>
       </div>
+      <ul className="mt-2 space-y-1 text-sm">
+        {data.slice(0, 3).map((d) => <li key={d.name}><b>{d.name}</b>{d.raw != null ? ` (${d.raw})` : ""} {d.value > 0 ? <span className="text-red-600">pushed the risk up</span> : <span className="text-emerald-700">brought the risk down</span>}.</li>)}
+      </ul>
       <p className="mt-1 text-[11px] text-slate-400">{ml.disclaimer}</p>
     </div>
   );

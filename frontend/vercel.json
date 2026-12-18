@@ -5,7 +5,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://mounts-biological-mentioned-legitimate.trycloudflare.com/api/:path*"
+      "destination": "https://round-intake-ability-effect.trycloudflare.com/api/:path*"
     },
     {
       "source": "/((?!assets/|models/).*)",

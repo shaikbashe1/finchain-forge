@@ -12,6 +12,7 @@ const PORT = process.env.PORT || 5000;
 
 (async () => {
   init();                         // SQLite + CSV seed + wallets + staff accounts
+  require("./services/partner").migrate();
   identity.init();                // RSA keypair
   await chain.init();             // connect to the ALREADY-DEPLOYED contract (never deploys)
   if (chain.isReady()) {
@@ -39,6 +40,7 @@ const PORT = process.env.PORT || 5000;
   app.use("/api/loans", require("./routes/loans"));
   app.use("/api/blockchain", require("./routes/blockchain"));
   app.use("/api/ipfs", require("./routes/ipfs"));
+  app.use("/api/partner", require("./routes/partner"));
   app.use("/api", require("./routes/kyc"));
   app.use("/api", require("./routes/data"));
   app.get("/api/ml/model-info", async (req, res) => {

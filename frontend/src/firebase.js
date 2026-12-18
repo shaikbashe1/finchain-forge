@@ -18,7 +18,17 @@ export async function googleIdToken() {
   const { auth, a } = await init();
   const provider = new auth.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" }); // always show Google's chooser, with "Use another account"
-  const res = await auth.signInWithPopup(a, provider);
+  let res;
+  try { res = await auth.signInWithPopup(a, provider); } catch (e) {
+    const text = {
+      "auth/popup-closed-by-user": "The Google window was closed before sign-in finished. Please try again.",
+      "auth/cancelled-popup-request": "The Google window was closed before sign-in finished. Please try again.",
+      "auth/popup-blocked": "Your browser blocked the Google window. Allow pop-ups for this site and try again.",
+      "auth/unauthorized-domain": `Google sign-in is not allowed on ${location.hostname} yet. Add it under Firebase > Authentication > Settings > Authorized domains.`,
+      "auth/network-request-failed": "No internet connection to Google. Check the network and try again.",
+    }[e.code];
+    throw new Error(text || `Google sign-in failed (${e.code || e.message}). Use the other login option.`);
+  }
   const token = await res.user.getIdToken();
   await auth.signOut(a); // keep no Firebase session in the browser; our own cookie session is what the app uses
   return token;
