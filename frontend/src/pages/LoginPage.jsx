@@ -269,7 +269,7 @@ function Register({ onSession, prefill, cfg, onGoogleExisting, onGoogleNew }) {
   );
 }
 
-function StaffLogin({ onSession, role }) {
+function StaffLogin({ onSession, role, cfg }) {
   const me = STAFF.find((x) => x.role === role);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -284,8 +284,17 @@ function StaffLogin({ onSession, role }) {
       if (res.otp_required) { setOtp(""); setStep({ ...res, email: e, password: p, role: r }); } else onSession(res);
     } catch (x) { setErr(x.message); } finally { setBusy(false); }
   }
+  async function googleStart() {
+    setBusy(true); setErr("");
+    try {
+      const id_token = await googleIdToken();
+      const res = await api.post("/auth/staff-google", { id_token, role });
+      setOtp(""); setStep({ ...res, role, google: { id_token } });
+    } catch (x) { setErr(x.message); } finally { setBusy(false); }
+  }
   async function verify(ev) {
     ev.preventDefault(); setBusy(true); setErr("");
+    if (step.google) { try { onSession(await api.post("/auth/staff-google", { id_token: step.google.id_token, role, challenge_id: step.challenge_id, otp })); } catch (x) { setErr(x.message); } finally { setBusy(false); } return; }
     try { onSession(await api.post("/auth/staff-login", { email: step.email, password: step.password, role: step.role, challenge_id: step.challenge_id, otp })); }
     catch (x) { setErr(x.message); } finally { setBusy(false); }
   }
@@ -303,6 +312,13 @@ function StaffLogin({ onSession, role }) {
         <button className="btn-primary w-full" disabled={busy}>{busy ? "Checking…" : "Login & email me a code"}</button>
         <p className="text-xs text-slate-500">After your password, a 6-digit code is emailed to your Gmail.</p>
       </form>
+      {firebaseEnabled && cfg?.firebase && (
+        <>
+          <Divider />
+          <button type="button" className="btn-secondary w-full gap-2" disabled={busy} onClick={googleStart}><GoogleG /> Continue with Google</button>
+          <p className="text-xs text-slate-500">Only the Google account registered for the {role} role is accepted. A 6-digit code is then emailed to it.</p>
+        </>
+      )}
       <div>
         <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Quick demo login</div>
         <div className="flex gap-2"><button className="btn-secondary capitalize" onClick={() => { setEmail(me.email); setPassword(me.password); go(me.email, me.password, role); }}>{role} demo login</button></div>
@@ -338,7 +354,7 @@ export default function LoginPage() {
           {tab === "register" && (
             <Register key={prefill?.profile?.email || "plain"} onSession={onSession} prefill={prefill} cfg={cfg} onGoogleExisting={() => setTab("borrower")} onGoogleNew={(profile, google) => setPrefill({ profile, google })} />
           )}
-          {["lender", "admin", "auditor"].includes(tab) && <StaffLogin key={tab} role={tab} onSession={onSession} />}
+          {["lender", "admin", "auditor"].includes(tab) && <StaffLogin key={tab} role={tab} onSession={onSession} cfg={cfg} />}
         </div>
       </div>
       <aside className="space-y-4">
