@@ -30,7 +30,11 @@ function Actions({ data, role, reload }) {
   const [busy, setBusy] = useState("");
   const [cl, setCl] = useState(null);
   const [apprNote, setApprNote] = useState("");
-  useEffect(() => { if ((role === "lender" || role === "admin") && a.status === "PENDING" && a.source === "platform") api.get(`/loans/${a.application_id}/checklist`).then(setCl).catch(() => setCl(null)); }, [role, a.application_id, a.status, a.source]);
+  const loadChecklist = useCallback(() => api.get(`/loans/${a.application_id}/checklist`).then(setCl).catch(() => setCl(null)), [a.application_id]);
+  useEffect(() => { // keep the approval checklist live: the video call, documents and live capture can change while this window is open
+    if (!((role === "lender" || role === "admin") && a.status === "PENDING" && a.source === "platform")) return;
+    loadChecklist(); const t = setInterval(loadChecklist, 4000); return () => clearInterval(t);
+  }, [role, a.status, a.source, loadChecklist]);
   const [msg, setMsg] = useState(null);
   const [err, setErr] = useState("");
 
