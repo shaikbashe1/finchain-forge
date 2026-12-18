@@ -34,6 +34,7 @@ async function applyRepayment(app, amount, actor) {
   db.prepare("UPDATE loan_applications SET repaid_amount=?, status=? WHERE application_id=?").run(repaid, loan.done ? "REPAID" : "DISBURSED", app.application_id);
   const ev = await ledger.record(app.application_id, "REPAYMENT", rid);
   await require("./partner").onRepayment(rid); // 10% of the lender's profit goes to the admin
+  require("./notify").onRepayment(rid).catch((e) => console.error("[notify]", e.message)); // email in the background; the payment never waits for it
   log(actor.email || actor.sub, actor.role, "REPAYMENT", { appId: app.application_id, amount, remaining: loan.remaining });
   return { rid, loan, tx, ev };
 }

@@ -7,6 +7,7 @@ import BorrowerDashboard from "./pages/BorrowerDashboard.jsx";
 import LenderDashboard from "./pages/LenderDashboard.jsx";
 import AdminDashboard from "./pages/AdminDashboard.jsx";
 import AuditorDashboard from "./pages/AuditorDashboard.jsx";
+import VoiceNav from "./components/VoiceNav.jsx";
 import DocViewerHost from "./components/DocViewer.jsx";
 
 function Guard({ role, children }) {
@@ -34,6 +35,7 @@ export default function App() {
       </main>
       <footer className="py-4 text-center text-[11px] text-slate-400">FinChain Forge 2K26 · Hackathon prototype · Test ETH on a local Hardhat chain only</footer>
       <DocViewerHost />
+      <VoiceNav />
     </div>
   );
 }

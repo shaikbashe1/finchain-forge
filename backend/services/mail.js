@@ -10,7 +10,7 @@ async function sendRelay(to, subject, text) {
   const j = await r.json().catch(() => ({}));
   if (!j.ok) throw new Error(j.error || `mail relay replied ${r.status}`);
 }
-const isDemoAddress = (a) => /@demo\.finchain\.io$/i.test(String(a || "")); // synthetic seed accounts have no real inbox: show their code on screen
+const isDemoAddress = (a) => /@(demo\.finchain\.io|example\.(com|org|net))$/i.test(String(a || "")); // synthetic seed accounts have no real inbox: show their code on screen
 let transport;
 const tx = () => (transport ||= nodemailer.createTransport({ host: process.env.SMTP_HOST || "smtp.gmail.com", port: Number(process.env.SMTP_PORT || 465), secure: (process.env.SMTP_PORT || "465") === "465",
   auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } }));

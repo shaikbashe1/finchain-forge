@@ -126,7 +126,7 @@ router.post("/pay/payee/:id/send", requireRole("borrower"), lockout.limit("pay-s
     notified.push({ role: u.role, name: u.full_name, email: maskEmail(u.notify_email || u.email), phone: maskPhone(u.phone), email_status: e.status, sms_status: t.status });
   }
   const p = await mail.send({ to: m.google_email || m.email, memberId: m.member_id, kind: "EMAIL_PAYMENT", subject: `${inr(amount)} debited on FinChain Forge`,
-    text: `Hello ${m.full_name},\n\n${inr(amount)} was debited from you and paid through the FinChain payment QR on ${when} UTC.\n\nThis is synthetic demo money, not a real transaction.\n` });
+    text: `Hello ${m.full_name},\n\n${inr(amount)} was debited from you and paid through the FinChain payment QR on ${when} UTC.\nAvailable balance in your account: ${inr(Math.max(0, (require("../services/partner").borrowers(m.member_id)[0]?.available || 0) - amount))}\n\nThis is synthetic demo money, not a real transaction.\n` });
   db.prepare("INSERT INTO wallet_transfers (from_member,to_user,amount,note,email_status,sms_status,created_at) VALUES (?,?,?,?,?,?,?)").run(m.member_id, 0, amount, "Platform QR", notified.map((n) => n.email_status).join(","), notified.map((n) => n.sms_status).join(","), at);
   log(req.user.email, "borrower", "QR_TRANSFER", { amount });
   res.status(201).json({ ok: true, amount, from: m.full_name, notified, payer_email: p.status, quota: sms.quota(), at });
