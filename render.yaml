@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: finchain-forge-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/auth/config
+    envVars:
+      - key: CORS_ORIGINS
+        value: https://finchain-forge-beta.vercel.app
+      - key: FIREBASE_PROJECT_ID
+        value: finchain-forge
+      - { key: MAIL_WEBHOOK_URL, sync: false }
+      - { key: MAIL_WEBHOOK_SECRET, sync: false }
+      - { key: LENDER_GMAIL, sync: false }
+      - { key: ADMIN_GMAIL, sync: false }
+      - { key: AUDITOR_GMAIL, sync: false }
