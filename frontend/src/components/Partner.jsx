@@ -4,12 +4,24 @@ import { api, fmtTime, inr, openCid } from "../api.js";
 import LiveCapture from "./LiveCapture.jsx";
 import { Badge, Empty, ErrorBox, Modal, Section, Spinner, Stat } from "./ui.jsx";
 
+// data reloads by itself every 5 seconds; the Refresh button reloads now and shows when it last did
 const useLoad = (path) => {
-  const [data, setData] = useState(null), [err, setErr] = useState("");
-  const load = useCallback(() => api.get(path).then((d) => { setData(d); setErr(""); }).catch((e) => setErr(e.message)), [path]);
-  useEffect(() => { load(); }, [load]);
+  const [data, setData] = useState(null), [err, setErr] = useState(""), [at, setAt] = useState(null);
+  const load = useCallback(() => api.get(path).then((d) => { setData(d); setErr(""); setAt(new Date()); }).catch((e) => setErr(e.message)), [path]);
+  useEffect(() => { load(); const t = setInterval(() => !document.hidden && load(), 5000); return () => clearInterval(t); }, [load]);
+  load.at = at;
   return [data, load, err, setData];
 };
+function Refresh({ load }) {
+  const [busy, setBusy] = useState(false);
+  const click = async () => { setBusy(true); await Promise.all([load(), new Promise((r) => setTimeout(r, 500))]); setBusy(false); };
+  return (
+    <div className="flex items-center gap-2">
+      <button type="button" className="btn-secondary" onClick={click} disabled={busy}>{busy ? "Refreshing…" : "⟳ Refresh"}</button>
+      <span className="text-xs text-slate-400" role="status">{load.at ? `Updated ${load.at.toLocaleTimeString("en-IN")} · updates every 5 s` : ""}</span>
+    </div>
+  );
+}
 const readFile = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
 const Table = ({ head, rows, onRow }) => (rows.length === 0 ? <Empty>Nothing yet.</Empty> : (
   <div className="max-h-80 overflow-auto"><table className="min-w-full text-sm">
@@ -150,7 +162,7 @@ export function Statement() {
         <Stat label="Admin share (10%)" value={inr(s.admin_share)} sub={`of ${inr(s.profit)} profit`} />
         {s.returned > 0 && <Stat label="Returned to lender" value={inr(s.returned)} />}
       </div>
-      <button className="btn-secondary" onClick={load}>Refresh</button>
+      <Refresh load={load} />
       <Table head={["Date", "Entry", "Detail", "Money in", "Money out", "Balance"]} rows={s.entries.map((e) => [fmtTime(e.date), e.type, e.detail, e.credit ? inr(e.credit) : "—", e.debit ? inr(e.debit) : "—", inr(e.balance)])} />
     </div>
   );
@@ -198,7 +210,7 @@ export function Portfolio() {
         <Stat label="Pending from users" value={inr(d.pending)} tone="text-amber-600" />
         <Stat label="Available with lender" value={inr(d.available)} tone="text-emerald-600" sub={d.returned ? `${inr(d.returned)} returned` : undefined} />
       </div>
-      <button className="btn-secondary" onClick={load}>Refresh</button>
+      <Refresh load={load} />
       <p className="text-xs font-semibold text-brand-700">Click a borrower to see all details.</p>
       <Table onRow={(i) => setOpen(d.borrowers[i])} head={["Borrower", "Approval", "Given", "Total to repay", "Paid back", "Pending", "Balance in account", "Admin share"]}
         rows={d.borrowers.map((b) => [<button type="button" className="text-left font-semibold text-brand-700 underline">{b.name}<div className="font-mono text-[11px] text-slate-400">{b.member_id}</div></button>,
@@ -217,7 +229,7 @@ export function PartnerReview({ role }) {
   if (!d) return err ? <ErrorBox error={err} onRetry={load} /> : <Spinner />;
   return (
     <div className="space-y-3">
-      <button className="btn-secondary" onClick={load}>Refresh</button>
+      <Refresh load={load} />
       <ErrorBox error={msg} />
       {d.partners.length === 0 && <Empty>No lender partners yet.</Empty>}
       {d.partners.map((p) => (
@@ -246,7 +258,7 @@ function Voice({ cid }) {
 export function FraudAlerts() {
   const [d, load, err] = useLoad("/partner/alerts");
   if (!d) return err ? <ErrorBox error={err} onRetry={load} /> : <Spinner />;
-  return <div className="space-y-2"><button className="btn-secondary" onClick={load}>Refresh</button>
+  return <div className="space-y-2"><Refresh load={load} />
     <Table head={["Severity", "Alert", "Who", "Detail"]} rows={d.alerts.map((a) => [<Badge tone={a.severity === "HIGH" ? "red" : "yellow"}>{a.severity}</Badge>, a.type, a.subject, a.detail])} /></div>;
 }
 
@@ -262,7 +274,7 @@ export function BorrowerMoney() {
         <Stat label="Paid back" value={inr(d.summary.paid)} />
         <Stat label="Still to pay" value={inr(d.summary.pending)} tone="text-amber-600" />
       </div>}
-      <button className="btn-secondary" onClick={load}>Refresh</button>
+      <Refresh load={load} />
       <Table head={["Loan", "Received", "Total to repay", "Interest", "Paid", "Balance left", ""]} rows={d.loans.map((l) => [l.application_id, inr(l.received), inr(l.total_to_repay), inr(l.interest), inr(l.paid), <b>{inr(l.outstanding)}</b>,
         l.status === "DISBURSED" ? <button className="btn-primary" onClick={() => setPay(l)}>Pay</button> : "—"])} />
       <h4 className="text-sm font-bold">Amounts deducted</h4>
