@@ -3,7 +3,7 @@ import { api, inr } from "../api.js";
 import { Empty, ErrorBox, Modal, RiskBadge, Section, Spinner, Stat, StatusBadge, Tabs } from "../components/ui.jsx";
 import SmsInbox from "../components/SmsInbox.jsx";
 import { ReceiveQr } from "../components/PayQr.jsx";
-import { LenderOnboarding, Statement } from "../components/Partner.jsx";
+import { LenderOnboarding, Portfolio, Statement } from "../components/Partner.jsx";
 import ApplicationDetail from "../components/ApplicationDetail.jsx";
 
 const FILTERS = [["PENDING", "Pending review"], ["APPROVED", "Approved"], ["DISBURSED", "Repayment tracking"], ["REPAID", "Repaid"], ["REJECTED", "Rejected"], ["", "All"]];
@@ -73,6 +73,7 @@ export default function LenderDashboard() {
       )}
       <Section title="Lender partnership"><LenderOnboarding /></Section>
       <Section title="Balance &amp; deductions"><Statement /></Section>
+      <Section title="My borrowers"><Portfolio /></Section>
       <Section title="Applications" action={<input aria-label="Search applications" className="input w-60" placeholder="Search ID / name…" value={q} onChange={(e) => setQ(e.target.value)} />}>
         <div className="mb-4 overflow-x-auto"><Tabs tabs={FILTERS} value={filter} onChange={setFilter} /></div>
         <ErrorBox error={err} onRetry={load} />

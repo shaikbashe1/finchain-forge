@@ -50,7 +50,12 @@ const depositsOf = (userId) => db.prepare("SELECT IFNULL(SUM(amount),0) s FROM p
 
 /** Middleware: a lender may decide or disburse only as a verified partner. Admin is not affected. */
 function requirePartner(req, res, next) {
-  if (req.user.role !== "lender") return next();
+  if (req.user.role !== "lender") {
+    // once the lender has asked to leave, nobody may pay out their money
+    const s = db.prepare("SELECT status FROM lender_partners").all().map((r) => r.status);
+    if (s.some((x) => x.startsWith("EXIT")) && !s.includes("APPROVED")) return res.status(403).json({ error: "The lender is leaving the platform, so no new loans can be approved or paid out." });
+    return next();
+  }
   const u = db.prepare("SELECT id FROM users WHERE email=?").get(req.user.email);
   if (u && partnerOf(u.id)?.status === "APPROVED") return next();
   res.status(403).json({ error: "Complete Lender partnership verification (company email, ID card, ₹10,00,000 deposit) and get Admin approval first." });
@@ -66,12 +71,32 @@ function statement() {
     rows.push({ date: s.created_at, type: "Repayment received", detail: `${s.application_id} (profit ₹${s.profit})`, credit: s.amount, debit: 0 });
     if (s.admin_share > 0) rows.push({ date: s.created_at, type: "Admin share (10% of profit)", detail: s.application_id, credit: 0, debit: s.admin_share });
   }
+  for (const p of db.prepare("SELECT * FROM payments WHERE purpose='WITHDRAW' AND status='PAID'").all()) rows.push({ date: p.paid_at, type: "Returned to lender", detail: p.label, credit: 0, debit: p.amount });
   rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
   let bal = 0; for (const r of rows) { bal = round2(bal + r.credit - r.debit); r.balance = bal; }
   const sum = (f) => round2(rows.reduce((t, r) => t + f(r), 0));
   const tot = db.prepare("SELECT IFNULL(SUM(profit),0) profit, IFNULL(SUM(admin_share),0) share FROM profit_shares").get();
   return { available: bal, deposited: sum((r) => (r.type === "Deposit" ? r.credit : 0)), lent: sum((r) => (r.type === "Loan paid out" ? r.debit : 0)),
-    repaid: sum((r) => (r.type === "Repayment received" ? r.credit : 0)), profit: round2(tot.profit), admin_share: round2(tot.share), entries: rows.reverse() };
+    repaid: sum((r) => (r.type === "Repayment received" ? r.credit : 0)), returned: sum((r) => (r.type === "Returned to lender" ? r.debit : 0)), profit: round2(tot.profit), admin_share: round2(tot.share), entries: rows.reverse() };
 }
 
-module.exports = { MIN_DEPOSIT, ADMIN_SHARE, migrate, onRepayment, partnerOf, depositsOf, requirePartner, statement };
+/** Every borrower who received money: what was given, paid back, still pending and left in their account. */
+function borrowers(memberId = null) {
+  const rows = db.prepare(`SELECT a.member_id, m.full_name name, COUNT(*) loans, SUM(a.disbursed_amount) given,
+      SUM(MAX(IFNULL(a.total_repayable, a.disbursed_amount), a.disbursed_amount)) total, SUM(IFNULL(a.repaid_amount,0)) paid,
+      SUM(MAX(MAX(IFNULL(a.total_repayable, a.disbursed_amount), a.disbursed_amount) - IFNULL(a.repaid_amount,0), 0)) pending
+    FROM loan_applications a JOIN members m ON m.member_id=a.member_id
+    WHERE a.source='platform' AND a.disbursed_amount>0 ${memberId ? "AND a.member_id=?" : ""} GROUP BY a.member_id`).all(...(memberId ? [memberId] : []));
+  const spent = db.prepare("SELECT IFNULL(SUM(amount),0) s FROM wallet_transfers WHERE from_member=?");
+  const share = db.prepare("SELECT IFNULL(SUM(p.admin_share),0) s FROM profit_shares p JOIN loan_applications a ON a.application_id=p.application_id WHERE a.member_id=?");
+  return rows.map((r) => {
+    const qr = spent.get(r.member_id).s;
+    return { ...r, total: round2(r.total), pending: round2(r.pending), qr_paid: qr, available: round2(Math.max(0, r.given - r.paid - qr)), admin_share: round2(share.get(r.member_id).s) };
+  });
+}
+function overview() {
+  const b = borrowers(), s = statement();
+  return { borrowers: b, credited_users: b.length, share_users: b.filter((x) => x.admin_share > 0).length, pending: round2(b.reduce((t, x) => t + x.pending, 0)), deposited: s.deposited, returned: s.returned, available: s.available, admin_share: s.admin_share };
+}
+
+module.exports = { borrowers, overview, MIN_DEPOSIT, ADMIN_SHARE, migrate, onRepayment, partnerOf, depositsOf, requirePartner, statement };

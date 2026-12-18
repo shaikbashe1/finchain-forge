@@ -80,11 +80,20 @@ export function LenderOnboarding() {
   const p = d.partner || {};
   const run = async (fn) => { setBusy(true); setErr(""); try { const r = await fn(); if (r?.min_deposit) setD(r); } catch (e) { setErr(e.message); } setBusy(false); };
   const Done = ({ ok, children }) => <h4 className="text-sm font-bold">{ok ? "✅" : "⬜"} {children}</h4>;
+  if (p.status === "EXIT_REQUESTED" || p.status === "EXITED") return (
+    <div className="space-y-2 text-sm">
+      <p><Badge tone="yellow">{p.status === "EXITED" ? "You have left the platform" : "Exit requested: waiting for Admin to return your money"}</Badge></p>
+      <p>The money returned to you and the amount still with borrowers are shown under Balance &amp; deductions. Borrower repayments are returned to you as they arrive.</p>
+      {p.status === "EXITED" && <button className="btn-secondary" onClick={() => run(() => api.post("/partner/reset"))}>Join again</button>}
+      <ErrorBox error={err} />
+    </div>
+  );
   if (p.status === "APPROVED" || p.status === "PENDING_ADMIN") return (
     <div className="space-y-2 text-sm">
       <p><Badge tone={p.status === "APPROVED" ? "green" : "yellow"}>{p.status === "APPROVED" ? "Verified partner" : "Waiting for Admin approval"}</Badge> {p.company} · {p.company_email}</p>
       <p>Deposited {inr(d.deposited)} · Admin receives {d.admin_share * 100}% of your profit (interest){p.auditor_by ? " · ✓ Auditor verified" : ""}</p>
       {p.status === "APPROVED" && <><details><summary className="cursor-pointer font-semibold text-brand-700">Add more money</summary><div className="mt-2"><SandboxPay onPaid={load} /></div></details>
+        <button className="btn-warn mr-3" onClick={() => window.confirm("Leave the platform? No new loans can be given and your money will be returned.") && run(() => api.post("/partner/exit"))}>Leave platform and get my money back</button>
         <button className="text-xs text-slate-500 underline" onClick={() => window.confirm("Restart verification? You cannot approve loans until Admin approves you again.") && run(() => api.post("/partner/reset"))}>Restart verification (demo)</button></>}
       <ErrorBox error={err} />
     </div>
@@ -139,9 +148,30 @@ export function Statement() {
         <Stat label="Lent out" value={inr(s.lent)} />
         <Stat label="Repaid" value={inr(s.repaid)} />
         <Stat label="Admin share (10%)" value={inr(s.admin_share)} sub={`of ${inr(s.profit)} profit`} />
+        {s.returned > 0 && <Stat label="Returned to lender" value={inr(s.returned)} />}
       </div>
       <button className="btn-secondary" onClick={load}>Refresh</button>
       <Table head={["Date", "Entry", "Detail", "Money in", "Money out", "Balance"]} rows={s.entries.map((e) => [fmtTime(e.date), e.type, e.detail, e.credit ? inr(e.credit) : "—", e.debit ? inr(e.debit) : "—", inr(e.balance)])} />
+    </div>
+  );
+}
+
+export function Portfolio() {
+  const [d, load, err] = useLoad("/partner/overview");
+  if (!d) return err ? <ErrorBox error={err} onRetry={load} /> : <Spinner />;
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <Stat label="Lender fixed deposit" value={inr(d.deposited)} />
+        <Stat label="Users given credit" value={d.credited_users} />
+        <Stat label="Users sharing profit" value={d.share_users} sub={`${inr(d.admin_share)} to Admin`} />
+        <Stat label="Pending from users" value={inr(d.pending)} tone="text-amber-600" />
+        <Stat label="Available with lender" value={inr(d.available)} tone="text-emerald-600" sub={d.returned ? `${inr(d.returned)} returned` : undefined} />
+      </div>
+      <button className="btn-secondary" onClick={load}>Refresh</button>
+      <Table head={["Borrower", "Loans", "Given", "Total to repay", "Paid back", "Pending", "Balance in account", "Admin share"]}
+        rows={d.borrowers.map((b) => [<>{b.name}<div className="font-mono text-[11px] text-slate-400">{b.member_id}</div></>, b.loans, inr(b.given), inr(b.total), inr(b.paid), <b>{inr(b.pending)}</b>, inr(b.available), inr(b.admin_share)])} />
+      <p className="text-xs text-slate-400">Balance in account = loan money received − repayments − QR payments (simulated).</p>
     </div>
   );
 }
@@ -160,6 +190,7 @@ export function PartnerReview({ role }) {
         <div key={p.user_id} className="rounded-lg border border-slate-200 p-3 text-sm">
           <div className="flex flex-wrap items-center gap-2"><b>{p.company || p.name}</b><Badge tone={p.status === "APPROVED" ? "green" : p.status === "REJECTED" ? "red" : "yellow"}>{p.status.replace("_", " ")}</Badge>{p.auditor_by && <Badge tone="indigo">Auditor verified</Badge>}</div>
           <p className="mt-1 text-xs text-slate-500">{p.company_email} {p.email_verified ? "✓ verified" : "not verified"} · deposit {inr(p.deposited)} · face {p.face_checked ? "✓" : "✗"} · thumb {p.thumb_ok ? "✓" : "✗"} · 10% share {p.share_accepted ? "accepted" : "not accepted"}{p.lat != null ? ` · location ${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}` : ""}</p>
+          {role === "admin" && (p.status === "EXIT_REQUESTED" || p.status === "EXITED") && <button className="btn-primary mt-2" onClick={() => window.confirm("Return the available balance to this lender? (sandbox)") && act(`/partner/${p.user_id}/refund`)}>Return money to lender</button>}
           <div className="mt-2 flex flex-wrap gap-2">
             {p.id_card_cid && <button className="btn-secondary" onClick={() => openCid(p.id_card_cid, "company-id")}>ID card</button>}
             {p.photo_cid && <button className="btn-secondary" onClick={() => openCid(p.photo_cid, "live-photo.jpeg")}>Photo</button>}
@@ -191,6 +222,12 @@ export function BorrowerMoney() {
   if (!d) return err ? <ErrorBox error={err} onRetry={load} /> : <Spinner />;
   return (
     <div className="space-y-3">
+      {d.summary && <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="Available balance" value={inr(d.summary.available)} tone="text-emerald-600" sub="received − paid" />
+        <Stat label="Loan received" value={inr(d.summary.given)} />
+        <Stat label="Paid back" value={inr(d.summary.paid)} />
+        <Stat label="Still to pay" value={inr(d.summary.pending)} tone="text-amber-600" />
+      </div>}
       <button className="btn-secondary" onClick={load}>Refresh</button>
       <Table head={["Loan", "Received", "Total to repay", "Interest", "Paid", "Balance left", ""]} rows={d.loans.map((l) => [l.application_id, inr(l.received), inr(l.total_to_repay), inr(l.interest), inr(l.paid), <b>{inr(l.outstanding)}</b>,
         l.status === "DISBURSED" ? <button className="btn-primary" onClick={() => setPay(l)}>Pay</button> : "—"])} />

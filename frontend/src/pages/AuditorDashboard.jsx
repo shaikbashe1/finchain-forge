@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, short } from "../api.js";
 import { Badge, ErrorBox, Hash, Section, Spinner } from "../components/ui.jsx";
 import LoanTimeline from "../components/LoanTimeline.jsx";
-import { FraudAlerts, PartnerReview, Statement } from "../components/Partner.jsx";
+import { FraudAlerts, PartnerReview, Portfolio, Statement } from "../components/Partner.jsx";
 import TamperDetection from "../components/TamperDetection.jsx";
 
 function CredentialVerifier() {
@@ -99,6 +99,7 @@ export default function AuditorDashboard() {
       <Section title="Fraud alerts"><FraudAlerts /></Section>
       <Section title="Lender partner audit"><PartnerReview role="auditor" /></Section>
       <Section title="Balance, profit share &amp; deductions"><Statement /></Section>
+      <Section title="Borrower balances"><Portfolio /></Section>
       <Section title="Find a loan">
         <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); search(); }}>
           <input aria-label="Loan ID" className="input max-w-xs font-mono" placeholder="APP-0001 or MEM-MBR-0001" value={q} onChange={(e) => setQ(e.target.value)} />

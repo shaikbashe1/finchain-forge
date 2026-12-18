@@ -4,7 +4,7 @@ import { api, fmtTime, inr, openCid } from "../api.js";
 import SmsInbox from "../components/SmsInbox.jsx";
 import { ReceiveQr } from "../components/PayQr.jsx";
 import { Badge, CibilBadge, ErrorBox, Hash, Modal, RiskBadge, Section, Spinner, Stat, StatusBadge, Tabs } from "../components/ui.jsx";
-import { FraudAlerts, PartnerReview, Statement } from "../components/Partner.jsx";
+import { FraudAlerts, PartnerReview, Portfolio, Statement } from "../components/Partner.jsx";
 import ApplicationDetail from "../components/ApplicationDetail.jsx";
 import { featureLabel } from "../components/ShapExplanation.jsx";
 
@@ -204,6 +204,7 @@ export default function AdminDashboard() {
           </div>
         </div>) : <Spinner />)}
       {tab === "partners" && <Section title="Lender partner verification"><PartnerReview role="admin" /></Section>}
+      {tab === "partners" && <Section title="Lender deposit &amp; borrowers"><Portfolio /></Section>}
       {tab === "money" && <Section title="Balance, profit share &amp; deductions"><Statement /></Section>}
       {tab === "fraud" && <Section title="Fraud alerts"><FraudAlerts /></Section>}
       {tab === "members" && <Members />}
