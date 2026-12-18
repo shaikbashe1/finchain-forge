@@ -41,6 +41,7 @@ const PORT = process.env.PORT || 5000;
   app.use("/api/blockchain", require("./routes/blockchain"));
   app.use("/api/ipfs", require("./routes/ipfs"));
   app.use("/api/partner", require("./routes/partner"));
+  app.use("/api/chat", require("./routes/chat"));
   app.use("/api/lender-requests", require("./routes/lenderRequests"));
   app.use("/api", require("./routes/kyc"));
   app.use("/api", require("./routes/data"));

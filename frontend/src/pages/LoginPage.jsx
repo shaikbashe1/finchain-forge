@@ -348,6 +348,7 @@ export default function LoginPage() {
           <p className="text-sm text-slate-500">Smart Lending &amp; Financial Trust Platform</p>
         </div>
         {notice && <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{notice}</div>}
+        <a className="mb-3 block text-right text-sm font-semibold text-indigo-700 underline" href="/about">About: how to use this site</a>
         <Tabs value={tab} onChange={setTab} tabs={[["borrower", "Sign in"], ["register", "Sign up"], ["lender", "Lender"], ["admin", "Admin"], ["auditor", "Auditor"]]} />
         <div className="mt-5">
           {tab === "borrower" && <BorrowerLogin onSession={onSession} cfg={cfg} onGoSignup={() => setTab("register")} />}
