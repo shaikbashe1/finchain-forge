@@ -4,13 +4,14 @@ const nodemailer = require("nodemailer");
 const { db, log } = require("../database");
 
 const configured = () => !!(process.env.SMTP_USER && process.env.SMTP_PASS);
+const isDemoAddress = (a) => /@demo\.finchain\.io$/i.test(String(a || "")); // synthetic seed accounts have no real inbox: show their code on screen
 let transport;
 const tx = () => (transport ||= nodemailer.createTransport({ host: process.env.SMTP_HOST || "smtp.gmail.com", port: Number(process.env.SMTP_PORT || 465), secure: (process.env.SMTP_PORT || "465") === "465",
   auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } }));
 
 async function send({ to, subject, text, kind = "EMAIL_OTP", userId = null, memberId = null }) {
   let status = "SIMULATED", provider = "simulated";
-  if (configured()) {
+  if (configured() && !isDemoAddress(to)) {
     try { await tx().sendMail({ from: process.env.MAIL_FROM || `FinChain Forge <${process.env.SMTP_USER}>`, to, subject, text }); status = "SENT"; provider = "smtp"; }
     catch (e) { status = "FAILED"; provider = "smtp"; console.error("[mail] send failed:", e.message); }
   }

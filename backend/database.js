@@ -161,6 +161,7 @@ function migrateKycTables() {
   addColumn("users", "phone", "TEXT");
   addColumn("users", "notify_email", "TEXT"); // where staff login codes go (set LENDER_GMAIL / ADMIN_GMAIL / AUDITOR_GMAIL in backend/.env)
   for (const role of ["lender", "admin", "auditor"]) { const g = process.env[role.toUpperCase() + "_GMAIL"]; if (g) db.prepare("UPDATE users SET notify_email=? WHERE role=?").run(g.trim(), role); }
+  for (const [role, ph] of [["lender", "+91-9000000001"], ["admin", "+91-9000000002"], ["auditor", "+91-9000000003"]]) db.prepare("UPDATE users SET phone=? WHERE phone IS NULL AND role=?").run(ph, role);
   db.prepare("UPDATE users SET phone='+91-9000000001' WHERE phone IS NULL AND role='lender'").run(); // demo number that receives 'amount credited' alerts
   db.exec(`
     CREATE TABLE IF NOT EXISTS live_captures (id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT, cid TEXT, lat REAL, lon REAL, accuracy_m REAL,
@@ -169,6 +170,7 @@ function migrateKycTables() {
     CREATE TABLE IF NOT EXISTS sms_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, to_phone TEXT, member_id TEXT, user_id INTEGER, kind TEXT, body TEXT, status TEXT, provider TEXT, created_at TEXT);
     CREATE TABLE IF NOT EXISTS pay_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT UNIQUE, application_id TEXT, amount REAL, status TEXT DEFAULT 'PENDING',
       created_by TEXT, created_at TEXT, expires_at TEXT, paid_at TEXT, paid_by TEXT, repayment_id INTEGER);
+    CREATE TABLE IF NOT EXISTS wallet_transfers (id INTEGER PRIMARY KEY AUTOINCREMENT, from_member TEXT, to_user INTEGER, amount REAL, note TEXT, email_status TEXT, sms_status TEXT, created_at TEXT);
     CREATE TABLE IF NOT EXISTS video_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, application_id TEXT, room TEXT, status TEXT DEFAULT 'STARTED',
       started_by TEXT, started_at TEXT, borrower_joined_at TEXT, completed_by TEXT, completed_at TEXT, note TEXT);`);
 }

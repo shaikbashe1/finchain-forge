@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, fmtTime, inr, openCid } from "../api.js";
 import SmsInbox from "../components/SmsInbox.jsx";
+import { ReceiveQr } from "../components/PayQr.jsx";
 import { Badge, CibilBadge, ErrorBox, Hash, Modal, RiskBadge, Section, Spinner, Stat, StatusBadge, Tabs } from "../components/ui.jsx";
 import ApplicationDetail from "../components/ApplicationDetail.jsx";
 import { featureLabel } from "../components/ShapExplanation.jsx";
@@ -206,7 +207,7 @@ export default function AdminDashboard() {
       {tab === "events" && <ChainEvents />}
       {tab === "docs" && <Documents />}
       {tab === "activity" && <Activity />}
-      {tab === "sms" && <Section title="SMS inbox"><SmsInbox /></Section>}
+      {tab === "sms" && <><Section title="My payment QR (receive money)"><ReceiveQr /></Section><Section title="SMS inbox"><SmsInbox /></Section></>}
       {tab === "model" && <Model />}
     </div>
   );

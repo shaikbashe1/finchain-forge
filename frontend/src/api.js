@@ -18,9 +18,11 @@ async function request(path, { method = "GET", body, form } = {}) {
   try {
     res = await fetch(`/api${path}`, { method, headers, credentials: "same-origin", body: form || (body ? JSON.stringify(body) : undefined) });
   } catch {
-    throw Object.assign(new Error("Cannot reach the backend on port 5000. Is `node server.js` running?"), { status: 0 });
+    throw Object.assign(new Error("Cannot reach the server. Please check your connection and try again."), { status: 0 });
   }
   const ct = res.headers.get("content-type") || "";
+  const isFile = /^(application\/pdf|image\/|application\/octet-stream)/.test(ct);
+  if (res.ok && !ct.includes("json") && !isFile) throw Object.assign(new Error("The server is not reachable right now. Please try again in a moment."), { status: 0 }); // e.g. the site's HTML came back instead of the API
   const data = ct.includes("json") ? await res.json() : await res.blob();
   if (!res.ok) {
     if (res.status === 401 && s && !path.startsWith("/auth/")) { setNotice("Your session has ended. Please log in again."); setSession(null); window.location.href = "/login"; }

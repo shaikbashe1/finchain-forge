@@ -111,7 +111,7 @@ function BorrowerLogin({ onSession, cfg, onGoSignup }) {
   const [otp, setOtp] = useState("");
   const [face, setFace] = useState(null);
   const [noAccount, setNoAccount] = useState(null); // Google email that has no account yet
-  useEffect(() => { api.get("/auth/demo-accounts").then((d) => setDemo(d.borrowers)).catch(() => {}); }, []);
+  useEffect(() => { api.get("/auth/demo-accounts").then((d) => setDemo(d.borrowers || [])).catch(() => {}); }, []);
 
   const route = (r) => { if (r.face_required) setFace(r); else onSession(r); };
 
@@ -269,8 +269,8 @@ function Register({ onSession, prefill, cfg, onGoogleExisting, onGoogleNew }) {
   );
 }
 
-function StaffLogin({ onSession }) {
-  const [role, setRole] = useState("lender");
+function StaffLogin({ onSession, role }) {
+  const me = STAFF.find((x) => x.role === role);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
@@ -295,16 +295,17 @@ function StaffLogin({ onSession }) {
   return (
     <div className="space-y-4">
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); go(email, password, role); }}>
-        <Field id="s-email" label="Email"><input id="s-email" type="email" className="input" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="lender@demo.finchain.io" /></Field>
+        <h3 className="text-lg font-bold capitalize">{role} sign-in</h3>
+        <p className="-mt-2 text-xs text-slate-500">This page is only for the {role} account. Password first, then a 6-digit code emailed to the {role}'s Gmail.</p>
+        <Field id="s-email" label="Email"><input id="s-email" type="email" className="input" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder={me.email} /></Field>
         <Field id="s-pass" label="Password"><input id="s-pass" type="password" className="input" required value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
-        <Field id="s-role" label="Role"><select id="s-role" className="input" value={role} onChange={(e) => setRole(e.target.value)}><option value="lender">Lender</option><option value="admin">Admin</option><option value="auditor">Auditor</option></select></Field>
         <ErrorBox error={err} />
         <button className="btn-primary w-full" disabled={busy}>{busy ? "Checking…" : "Login & email me a code"}</button>
         <p className="text-xs text-slate-500">After your password, a 6-digit code is emailed to your Gmail.</p>
       </form>
       <div>
-        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Quick login</div>
-        <div className="flex gap-2">{STAFF.map((s) => <button key={s.role} className="btn-secondary capitalize" onClick={() => { setEmail(s.email); setPassword(s.password); setRole(s.role); go(s.email, s.password, s.role); }}>{s.role}</button>)}</div>
+        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Quick demo login</div>
+        <div className="flex gap-2"><button className="btn-secondary capitalize" onClick={() => { setEmail(me.email); setPassword(me.password); go(me.email, me.password, role); }}>{role} demo login</button></div>
       </div>
     </div>
   );
@@ -313,7 +314,8 @@ function StaffLogin({ onSession }) {
 export default function LoginPage() {
   const { session, login } = useAuth();
   const nav = useNavigate();
-  const [tab, setTab] = useState("borrower");
+  const [tab, setTabRaw] = useState(() => (["lender", "admin", "auditor", "register"].includes(window.location.hash.slice(1)) ? window.location.hash.slice(1) : "borrower"));
+  const setTab = (t) => { setTabRaw(t); window.history.replaceState(null, "", t === "borrower" ? "/login" : `/login#${t}`); };
   const [notice] = useState(() => takeNotice());
   const [cfg, setCfg] = useState(null);
   const [prefill, setPrefill] = useState(null);
@@ -330,13 +332,13 @@ export default function LoginPage() {
           <p className="text-sm text-slate-500">Smart Lending &amp; Financial Trust Platform</p>
         </div>
         {notice && <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{notice}</div>}
-        <Tabs value={tab} onChange={setTab} tabs={[["borrower", "Sign in"], ["register", "Sign up"], ["staff", "Staff login"]]} />
+        <Tabs value={tab} onChange={setTab} tabs={[["borrower", "Sign in"], ["register", "Sign up"], ["lender", "Lender"], ["admin", "Admin"], ["auditor", "Auditor"]]} />
         <div className="mt-5">
           {tab === "borrower" && <BorrowerLogin onSession={onSession} cfg={cfg} onGoSignup={() => setTab("register")} />}
           {tab === "register" && (
             <Register key={prefill?.profile?.email || "plain"} onSession={onSession} prefill={prefill} cfg={cfg} onGoogleExisting={() => setTab("borrower")} onGoogleNew={(profile, google) => setPrefill({ profile, google })} />
           )}
-          {tab === "staff" && <StaffLogin onSession={onSession} />}
+          {["lender", "admin", "auditor"].includes(tab) && <StaffLogin key={tab} role={tab} onSession={onSession} />}
         </div>
       </div>
       <aside className="space-y-4">

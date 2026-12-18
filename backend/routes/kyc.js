@@ -10,6 +10,7 @@ const ledger = require("../services/ledger");
 const kyc = require("../services/kyc");
 const sms = require("../services/sms");
 const repayment = require("../services/repay");
+const mail = require("../services/mail");
 
 const router = express.Router();
 router.use(authenticate);
@@ -100,6 +101,36 @@ router.post("/pay/create", requireRole("lender", "borrower"), lockout.limit("pay
 });
 
 const payRow = (token) => db.prepare("SELECT * FROM pay_requests WHERE token=?").get(String(token || "").replace(/^finchain:\/\/pay\//, "").trim());
+
+// ---------- ONE standard platform QR: any borrower scans it, enters an amount; the lender AND the admin are notified (email + "credited" SMS), the borrower gets a debit email (synthetic money) ----------
+const maskEmail = (e) => (e ? e.replace(/^(.{2}).*(@.*)$/, "$1***$2") : null);
+const maskPhone = (p) => (p ? p.replace(/\d(?=\d{2})/g, (d, i) => (i > 3 ? "*" : d)) : null);
+const PLATFORM = "platform";
+const receivers = () => db.prepare("SELECT id, role, name AS full_name, email, notify_email, phone FROM users WHERE role IN ('lender','admin') ORDER BY role").all();
+router.get("/pay/me", requireRole("lender", "admin", "auditor"), (req, res) => res.json({ payload: `finchain://payto/${PLATFORM}`, name: "FinChain Forge", role: "platform" }));
+router.get("/pay/payee/:id", requireRole("borrower"), (req, res) => {
+  if (req.params.id !== PLATFORM) return res.status(404).json({ error: "This payment code is not a FinChain payment code" });
+  res.json({ id: PLATFORM, name: "FinChain Forge loan payments", role: "platform", notifies: receivers().map((u) => ({ role: u.role, name: u.full_name, email: maskEmail(u.notify_email || u.email), phone: maskPhone(u.phone) })) });
+});
+router.post("/pay/payee/:id/send", requireRole("borrower"), lockout.limit("pay-send", 30), async (req, res) => {
+  if (req.params.id !== PLATFORM) return res.status(404).json({ error: "This payment code is not a FinChain payment code" });
+  const amount = Math.round(Number(req.body.amount) * 100) / 100;
+  if (!(amount >= 1 && amount <= 1000000)) return res.status(400).json({ error: "Enter an amount between 1 and 10,00,000" });
+  const m = db.prepare("SELECT member_id, full_name, email, google_email FROM members WHERE member_id=?").get(req.user.sub);
+  const at = new Date().toISOString(), when = at.slice(0, 19).replace("T", " ");
+  const notified = [];
+  for (const u of receivers()) { // lender and admin each get an email and a "credited" SMS
+    const e = await mail.send({ to: u.notify_email || u.email, userId: u.id, kind: "EMAIL_PAYMENT", subject: `${inr(amount)} received on FinChain Forge`,
+      text: `Hello ${u.full_name},\n\n${inr(amount)} was received from borrower ${m.full_name} (${m.member_id}) through the FinChain payment QR on ${when} UTC.\n\nThis is synthetic demo money, not a real transaction.\n` });
+    const t = u.phone ? await sms.send({ to: u.phone, userId: u.id, kind: "CREDIT", body: `FinChain: ${inr(amount)} credited - payment from ${m.full_name} (${m.member_id}).` }) : { status: "NO_PHONE" };
+    notified.push({ role: u.role, name: u.full_name, email: maskEmail(u.notify_email || u.email), phone: maskPhone(u.phone), email_status: e.status, sms_status: t.status });
+  }
+  const p = await mail.send({ to: m.google_email || m.email, memberId: m.member_id, kind: "EMAIL_PAYMENT", subject: `${inr(amount)} debited on FinChain Forge`,
+    text: `Hello ${m.full_name},\n\n${inr(amount)} was debited from you and paid through the FinChain payment QR on ${when} UTC.\n\nThis is synthetic demo money, not a real transaction.\n` });
+  db.prepare("INSERT INTO wallet_transfers (from_member,to_user,amount,note,email_status,sms_status,created_at) VALUES (?,?,?,?,?,?,?)").run(m.member_id, 0, amount, "Platform QR", notified.map((n) => n.email_status).join(","), notified.map((n) => n.sms_status).join(","), at);
+  log(req.user.email, "borrower", "QR_TRANSFER", { amount });
+  res.status(201).json({ ok: true, amount, from: m.full_name, notified, payer_email: p.status, quota: sms.quota(), at });
+});
 
 router.get("/pay/:token", (req, res) => {
   const p = payRow(req.params.token);
