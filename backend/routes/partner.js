@@ -207,6 +207,10 @@ router.post("/:uid/refund", requireRole("admin"), async (req, res) => {
 
 // ---------- balances and alerts ----------
 router.get("/overview", requireRole("lender", "admin", "auditor"), (req, res) => res.json(partner.overview()));
+router.get("/borrower/:id", requireRole("lender", "admin", "auditor"), (req, res) => {
+  const d = partner.borrowerDetail(req.params.id);
+  return d ? res.json(d) : res.status(404).json({ error: "No loans for this borrower" });
+});
 router.get("/statement", requireRole("lender", "admin", "auditor"), (req, res) => res.json(partner.statement()));
 router.get("/my-money", requireRole("borrower"), (req, res) => {
   const loans = db.prepare("SELECT application_id, status, total_repayable, approved_amount, disbursed_amount, repaid_amount FROM loan_applications WHERE member_id=? AND source='platform' AND disbursed_amount>0").all(req.user.sub)

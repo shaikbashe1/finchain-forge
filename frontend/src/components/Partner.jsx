@@ -11,10 +11,10 @@ const useLoad = (path) => {
   return [data, load, err, setData];
 };
 const readFile = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
-const Table = ({ head, rows }) => (rows.length === 0 ? <Empty>Nothing yet.</Empty> : (
+const Table = ({ head, rows, onRow }) => (rows.length === 0 ? <Empty>Nothing yet.</Empty> : (
   <div className="max-h-80 overflow-auto"><table className="min-w-full text-sm">
     <thead><tr>{head.map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
-    <tbody className="divide-y divide-slate-100">{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className="td">{c}</td>)}</tr>)}</tbody>
+    <tbody className="divide-y divide-slate-100">{rows.map((r, i) => <tr key={i} className={onRow ? "cursor-pointer hover:bg-slate-50" : ""} onClick={onRow && (() => onRow(i))}>{r.map((c, j) => <td key={j} className="td">{c}</td>)}</tr>)}</tbody>
   </table></div>));
 
 export function SandboxPay({ defaultAmount, applicationId, onPaid }) {
@@ -156,7 +156,37 @@ export function Statement() {
   );
 }
 
+const STATE = { PENDING: ["yellow", "Waiting for approval"], APPROVED: ["green", "Approved, money not paid yet"], APPROVED_WITH_CONDITIONS: ["blue", "Approved (reduced), money not paid yet"],
+  DISBURSED: ["indigo", "Approved and paid, repaying"], REPAID: ["green", "Fully repaid"], REJECTED: ["red", "Rejected"] };
+const State = ({ status }) => { const [tone, text] = STATE[status] || ["gray", status]; return <Badge tone={tone}>{text}</Badge>; };
+
+function BorrowerDetail({ id }) {
+  const [d, load, err] = useLoad(`/partner/borrower/${id}`);
+  if (!d) return err ? <ErrorBox error={err} onRetry={load} /> : <Spinner />;
+  const s = d.summary;
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="Loan given" value={inr(s.given)} />
+        <Stat label="Paid back" value={inr(s.paid)} />
+        <Stat label="Pending" value={inr(s.pending)} tone="text-amber-600" />
+        <Stat label="Balance in account" value={inr(s.available)} tone="text-emerald-600" />
+      </div>
+      {d.loans.map((a) => (
+        <div key={a.application_id} className="rounded-lg border border-slate-200 p-3 text-sm">
+          <div className="flex flex-wrap items-center gap-2"><b className="font-mono">{a.application_id}</b><State status={a.status} /></div>
+          <p className="mt-1">{a.loan_purpose} · asked {inr(a.requested_amount)}{a.approved_amount ? ` · approved ${inr(a.approved_amount)}` : ""}{a.disbursed_amount ? ` · paid out ${inr(a.disbursed_amount)} · paid back ${inr(a.repaid_amount || 0)} · pending ` : ""}{a.disbursed_amount ? <b>{inr(a.pending)}</b> : null}</p>
+          <p className="text-xs text-slate-500">Applied {a.application_date} · AI risk {a.ml_risk_level || "not scored"}{a.decided_by ? ` · decided by ${a.decided_by} on ${fmtTime(a.decided_at)}` : " · no decision yet"}{a.decision_reason ? ` · ${a.decision_reason}` : ""}</p>
+        </div>
+      ))}
+      <h4 className="text-sm font-bold">Payments made</h4>
+      <Table head={["Date", "Loan", "Amount", "Paid by"]} rows={d.payments.map((p) => [fmtTime(p.paid_at), p.application_id, inr(p.amount), p.paid_by])} />
+    </div>
+  );
+}
+
 export function Portfolio() {
+  const [open, setOpen] = useState(null);
   const [d, load, err] = useLoad("/partner/overview");
   if (!d) return err ? <ErrorBox error={err} onRetry={load} /> : <Spinner />;
   return (
@@ -169,8 +199,12 @@ export function Portfolio() {
         <Stat label="Available with lender" value={inr(d.available)} tone="text-emerald-600" sub={d.returned ? `${inr(d.returned)} returned` : undefined} />
       </div>
       <button className="btn-secondary" onClick={load}>Refresh</button>
-      <Table head={["Borrower", "Loans", "Given", "Total to repay", "Paid back", "Pending", "Balance in account", "Admin share"]}
-        rows={d.borrowers.map((b) => [<>{b.name}<div className="font-mono text-[11px] text-slate-400">{b.member_id}</div></>, b.loans, inr(b.given), inr(b.total), inr(b.paid), <b>{inr(b.pending)}</b>, inr(b.available), inr(b.admin_share)])} />
+      <p className="text-xs font-semibold text-brand-700">Click a borrower to see all details.</p>
+      <Table onRow={(i) => setOpen(d.borrowers[i])} head={["Borrower", "Approval", "Given", "Total to repay", "Paid back", "Pending", "Balance in account", "Admin share"]}
+        rows={d.borrowers.map((b) => [<button type="button" className="text-left font-semibold text-brand-700 underline">{b.name}<div className="font-mono text-[11px] text-slate-400">{b.member_id}</div></button>,
+          <div className="flex flex-wrap gap-1">{b.waiting > 0 && <Badge tone="yellow">{b.waiting} waiting</Badge>}{b.approved > 0 && <Badge tone="green">{b.approved} approved</Badge>}{b.rejected > 0 && <Badge tone="red">{b.rejected} rejected</Badge>}</div>,
+          inr(b.given), inr(b.total), inr(b.paid), <b>{inr(b.pending)}</b>, inr(b.available), inr(b.admin_share)])} />
+      {open && <Modal title={`${open.name} (${open.member_id})`} wide onClose={() => setOpen(null)}><BorrowerDetail id={open.member_id} /></Modal>}
       <p className="text-xs text-slate-400">Balance in account = loan money received − repayments − QR payments (simulated).</p>
     </div>
   );

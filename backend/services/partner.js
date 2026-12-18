@@ -80,13 +80,17 @@ function statement() {
     repaid: sum((r) => (r.type === "Repayment received" ? r.credit : 0)), returned: sum((r) => (r.type === "Returned to lender" ? r.debit : 0)), profit: round2(tot.profit), admin_share: round2(tot.share), entries: rows.reverse() };
 }
 
-/** Every borrower who received money: what was given, paid back, still pending and left in their account. */
+/** Every borrower who applied here: approval state, what was given, paid back, still pending and left in their account. */
 function borrowers(memberId = null) {
-  const rows = db.prepare(`SELECT a.member_id, m.full_name name, COUNT(*) loans, SUM(a.disbursed_amount) given,
-      SUM(MAX(IFNULL(a.total_repayable, a.disbursed_amount), a.disbursed_amount)) total, SUM(IFNULL(a.repaid_amount,0)) paid,
-      SUM(MAX(MAX(IFNULL(a.total_repayable, a.disbursed_amount), a.disbursed_amount) - IFNULL(a.repaid_amount,0), 0)) pending
+  const due = "MAX(IFNULL(a.total_repayable, a.disbursed_amount), a.disbursed_amount)";
+  const given = "a.disbursed_amount>0";
+  const rows = db.prepare(`SELECT a.member_id, m.full_name name, COUNT(*) loans,
+      SUM(a.status='PENDING') waiting, SUM(a.status IN ('APPROVED','APPROVED_WITH_CONDITIONS','DISBURSED','REPAID')) approved, SUM(a.status='REJECTED') rejected,
+      SUM(CASE WHEN ${given} THEN a.disbursed_amount ELSE 0 END) given,
+      SUM(CASE WHEN ${given} THEN ${due} ELSE 0 END) total, SUM(IFNULL(a.repaid_amount,0)) paid,
+      SUM(CASE WHEN ${given} THEN MAX(${due} - IFNULL(a.repaid_amount,0), 0) ELSE 0 END) pending
     FROM loan_applications a JOIN members m ON m.member_id=a.member_id
-    WHERE a.source='platform' AND a.disbursed_amount>0 ${memberId ? "AND a.member_id=?" : ""} GROUP BY a.member_id`).all(...(memberId ? [memberId] : []));
+    WHERE a.source='platform' ${memberId ? "AND a.member_id=?" : ""} GROUP BY a.member_id ORDER BY waiting DESC, pending DESC`).all(...(memberId ? [memberId] : []));
   const spent = db.prepare("SELECT IFNULL(SUM(amount),0) s FROM wallet_transfers WHERE from_member=?");
   const share = db.prepare("SELECT IFNULL(SUM(p.admin_share),0) s FROM profit_shares p JOIN loan_applications a ON a.application_id=p.application_id WHERE a.member_id=?");
   return rows.map((r) => {
@@ -96,7 +100,18 @@ function borrowers(memberId = null) {
 }
 function overview() {
   const b = borrowers(), s = statement();
-  return { borrowers: b, credited_users: b.length, share_users: b.filter((x) => x.admin_share > 0).length, pending: round2(b.reduce((t, x) => t + x.pending, 0)), deposited: s.deposited, returned: s.returned, available: s.available, admin_share: s.admin_share };
+  return { borrowers: b, credited_users: b.filter((x) => x.given > 0).length, share_users: b.filter((x) => x.admin_share > 0).length, pending: round2(b.reduce((t, x) => t + x.pending, 0)), deposited: s.deposited, returned: s.returned, available: s.available, admin_share: s.admin_share };
 }
 
-module.exports = { borrowers, overview, MIN_DEPOSIT, ADMIN_SHARE, migrate, onRepayment, partnerOf, depositsOf, requirePartner, statement };
+/** Everything about one borrower's loans here. */
+function borrowerDetail(memberId) {
+  const summary = borrowers(memberId)[0];
+  if (!summary) return null;
+  const loans = db.prepare(`SELECT application_id, loan_purpose, status, application_date, requested_amount, approved_amount, decided_by, decided_at, decision_reason,
+      disbursed_amount, disbursed_at, total_repayable, repaid_amount, ml_risk_level FROM loan_applications WHERE source='platform' AND member_id=? ORDER BY application_id DESC`).all(memberId)
+    .map((a) => ({ ...a, pending: a.disbursed_amount ? round2(Math.max(0, Math.max(a.total_repayable || 0, a.disbursed_amount) - (a.repaid_amount || 0))) : 0 }));
+  const payments = db.prepare("SELECT r.paid_at, r.application_id, r.amount, r.paid_by FROM repayments r JOIN loan_applications a ON a.application_id=r.application_id WHERE a.member_id=? AND a.source='platform' ORDER BY r.id DESC").all(memberId);
+  return { summary, loans, payments };
+}
+
+module.exports = { borrowerDetail, borrowers, overview, MIN_DEPOSIT, ADMIN_SHARE, migrate, onRepayment, partnerOf, depositsOf, requirePartner, statement };
