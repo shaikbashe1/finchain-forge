@@ -34,7 +34,7 @@ const FLOWS = {
     ["u2.jpg", "Check a document", ["IPFS content check", "Pick a stored document", "Check"], "The file is re-hashed and compared with its CID (simulated IPFS)."],
     ["u3.jpg", "Find a loan", ["Find a loan: type the application id", "Search"], "The full blockchain timeline of that loan opens."],
     ["u4.jpg", "Verify integrity", ["Verify Integrity", "Simulate Tamper", "Read the chain directly"], "Database records are compared with the hashes on the blockchain."],
-    ["u5.jpg", "Tamper is caught", ["Simulate Tamper result", "The changed values"], "A changed record shows TAMPERED, then the original values are restored."],
+    ["u5.jpg", "Tamper is caught", ["Simulate Tamper: the table below shows the changed values, then the result"], "A changed record shows TAMPERED, then the original values are restored."],
   ],
 };
 
