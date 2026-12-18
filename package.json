@@ -1,0 +1,14 @@
+{
+  "name": "finchain-forge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FinChain Forge 2K26 - AI-powered blockchain smart lending & financial trust platform (hackathon demo, synthetic data only)",
+  "workspaces": ["frontend", "backend", "contracts"],
+  "scripts": {
+    "setup": "npm install && pip install -r ml-service/requirements.txt && npm --workspace contracts run compile && python ml-service/train_model.py",
+    "start": "bash start.sh",
+    "test:contracts": "npm --workspace contracts test",
+    "smoke": "node scripts/smoke-test.js"
+  },
+  "repository": { "type": "git", "url": "https://github.com/shaikbashe1/finchain-forge.git" }
+}

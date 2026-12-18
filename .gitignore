@@ -1,0 +1,17 @@
+node_modules/
+__pycache__/
+*.pyc
+.env
+artifacts/
+cache/
+ipfs_storage/
+ml-service/model.joblib
+ml-service/*.pkl
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
+dist/
+*.log
+backend/keys/
+backend/contract-config.json

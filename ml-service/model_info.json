@@ -1,0 +1,71 @@
+{
+  "model": "RandomForestClassifier",
+  "n_estimators": 300,
+  "features": [
+    "annual_income",
+    "employment_years",
+    "existing_emi",
+    "emi_to_income_ratio",
+    "loan_to_income_ratio",
+    "disposable_after_emi",
+    "cibil_score",
+    "past_defaults",
+    "debt_to_income_ratio",
+    "credit_utilization",
+    "avg_6m_balance",
+    "savings_rate_6m",
+    "bounced_cheques_6m",
+    "requested_amount",
+    "requested_tenure_months"
+  ],
+  "excluded_protected_attributes": [
+    "gender",
+    "age"
+  ],
+  "training_rows": 339,
+  "test_accuracy": 0.8676,
+  "cv_accuracy_mean": 0.8643,
+  "cv_accuracy_std": 0.0316,
+  "confusion_matrix": {
+    "labels": [
+      "Low",
+      "Medium",
+      "High"
+    ],
+    "matrix": [
+      [
+        4,
+        4,
+        0
+      ],
+      [
+        0,
+        16,
+        2
+      ],
+      [
+        0,
+        3,
+        39
+      ]
+    ]
+  },
+  "feature_importance": {
+    "disposable_after_emi": 0.1970459702997818,
+    "emi_to_income_ratio": 0.14141516091940004,
+    "loan_to_income_ratio": 0.10511872567497842,
+    "cibil_score": 0.10082211399714133,
+    "debt_to_income_ratio": 0.0775609172986749,
+    "employment_years": 0.06548995061339993,
+    "annual_income": 0.05272561171507428,
+    "requested_amount": 0.04587616672025496,
+    "avg_6m_balance": 0.045081562582739494,
+    "savings_rate_6m": 0.040382043558825235,
+    "existing_emi": 0.03672398027686859,
+    "credit_utilization": 0.03588860299677929,
+    "past_defaults": 0.025630631602375744,
+    "requested_tenure_months": 0.017701482925221827,
+    "bounced_cheques_6m": 0.012537078818484204
+  },
+  "disclaimer": "Demo model - trained on synthetic data, not a real credit decision"
+}

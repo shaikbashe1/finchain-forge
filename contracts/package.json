@@ -1,0 +1,7 @@
+{
+  "name": "finchain-contracts",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "compile": "hardhat compile", "test": "hardhat test", "node": "hardhat node", "deploy": "hardhat run scripts/deploy.js --network localhost" },
+  "devDependencies": { "hardhat": "^2.22.17", "@nomicfoundation/hardhat-ethers": "^3.0.8", "@nomicfoundation/hardhat-chai-matchers": "^2.0.8", "chai": "^4.5.0", "ethers": "^6.13.4" }
+}
