@@ -96,6 +96,7 @@ export function LenderOnboarding() {
     <div className="space-y-2 text-sm">
       <p><Badge tone="yellow">{p.status === "EXITED" ? "You have left the platform" : "Exit requested: waiting for Admin to return your money"}</Badge></p>
       <p>The money returned to you and the amount still with borrowers are shown under Balance &amp; deductions. Borrower repayments are returned to you as they arrive.</p>
+      {p.status === "EXIT_REQUESTED" && <button className="btn-primary" disabled={busy} onClick={() => run(() => api.post("/partner/exit/cancel"))}>Cancel: stay on the platform</button>}
       {p.status === "EXITED" && <button className="btn-secondary" onClick={() => run(() => api.post("/partner/reset"))}>Join again</button>}
       <ErrorBox error={err} />
     </div>
@@ -172,6 +173,8 @@ const STATE = { PENDING: ["yellow", "Waiting for approval"], APPROVED: ["green",
   DISBURSED: ["indigo", "Approved and paid, repaying"], REPAID: ["green", "Fully repaid"], REJECTED: ["red", "Rejected"] };
 const State = ({ status }) => { const [tone, text] = STATE[status] || ["gray", status]; return <Badge tone={tone}>{text}</Badge>; };
 
+const History = ({ rows }) => <Table head={["Date", "Entry", "Detail", "Money in", "Money out"]} rows={rows.map((h) => [fmtTime(h.date), h.type, h.detail, h.in ? inr(h.in) : "—", h.out ? inr(h.out) : "—"])} />;
+
 function BorrowerDetail({ id }) {
   const [d, load, err] = useLoad(`/partner/borrower/${id}`);
   if (!d) return err ? <ErrorBox error={err} onRetry={load} /> : <Spinner />;
@@ -191,8 +194,8 @@ function BorrowerDetail({ id }) {
           <p className="text-xs text-slate-500">Applied {a.application_date} · AI risk {a.ml_risk_level || "not scored"}{a.decided_by ? ` · decided by ${a.decided_by} on ${fmtTime(a.decided_at)}` : " · no decision yet"}{a.decision_reason ? ` · ${a.decision_reason}` : ""}</p>
         </div>
       ))}
-      <h4 className="text-sm font-bold">Payments made</h4>
-      <Table head={["Date", "Loan", "Amount", "Paid by"]} rows={d.payments.map((p) => [fmtTime(p.paid_at), p.application_id, inr(p.amount), p.paid_by])} />
+      <h4 className="text-sm font-bold">Transaction history</h4>
+      <History rows={d.history} />
     </div>
   );
 }
@@ -272,13 +275,14 @@ export function BorrowerMoney() {
         <Stat label="Available balance" value={inr(d.summary.available)} tone="text-emerald-600" sub="received − paid" />
         <Stat label="Loan received" value={inr(d.summary.given)} />
         <Stat label="Paid back" value={inr(d.summary.paid)} />
-        <Stat label="Still to pay" value={inr(d.summary.pending)} tone="text-amber-600" />
+        <Stat label="Still to pay" value={inr(d.summary.pending)} tone="text-amber-600" sub={d.summary.advance > 0 ? `${inr(d.summary.advance)} paid in advance` : undefined} />
       </div>}
+      {d.waiting.length > 0 && <p className="rounded bg-amber-50 px-3 py-2 text-xs text-amber-900">Not paid out yet, so nothing is due on: {d.waiting.map((w) => `${w.application_id} (${inr(w.requested_amount)}, ${w.status === "PENDING" ? "waiting for approval" : "approved, waiting for payment"})`).join(", ")}.</p>}
       <Refresh load={load} />
       <Table head={["Loan", "Received", "Total to repay", "Interest", "Paid", "Balance left", ""]} rows={d.loans.map((l) => [l.application_id, inr(l.received), inr(l.total_to_repay), inr(l.interest), inr(l.paid), <b>{inr(l.outstanding)}</b>,
         l.status === "DISBURSED" ? <button className="btn-primary" onClick={() => setPay(l)}>Pay</button> : "—"])} />
-      <h4 className="text-sm font-bold">Amounts deducted</h4>
-      <Table head={["Date", "Loan", "Amount"]} rows={d.deductions.map((e) => [fmtTime(e.date), e.application_id, inr(e.amount)])} />
+      <h4 className="text-sm font-bold">Transaction history</h4>
+      <History rows={d.history} />
       {pay && <Modal title={`Repay ${pay.application_id}`} onClose={() => setPay(null)}><SandboxPay applicationId={pay.application_id} defaultAmount={Math.min(pay.outstanding, Math.round(pay.total_to_repay / 12) || pay.outstanding)} onPaid={load} /></Modal>}
     </div>
   );

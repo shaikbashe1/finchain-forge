@@ -72,12 +72,14 @@ function statement() {
     if (s.admin_share > 0) rows.push({ date: s.created_at, type: "Admin share (10% of profit)", detail: s.application_id, credit: 0, debit: s.admin_share });
   }
   for (const p of db.prepare("SELECT * FROM payments WHERE purpose='WITHDRAW' AND status='PAID'").all()) rows.push({ date: p.paid_at, type: "Returned to lender", detail: p.label, credit: 0, debit: p.amount });
+  for (const t of db.prepare("SELECT t.amount, t.created_at, m.full_name name FROM wallet_transfers t JOIN members m ON m.member_id=t.from_member").all())
+    rows.push({ date: t.created_at, type: "QR payment received", detail: t.name, credit: t.amount, debit: 0 });
   rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
   let bal = 0; for (const r of rows) { bal = round2(bal + r.credit - r.debit); r.balance = bal; }
   const sum = (f) => round2(rows.reduce((t, r) => t + f(r), 0));
   const tot = db.prepare("SELECT IFNULL(SUM(profit),0) profit, IFNULL(SUM(admin_share),0) share FROM profit_shares").get();
   return { available: bal, deposited: sum((r) => (r.type === "Deposit" ? r.credit : 0)), lent: sum((r) => (r.type === "Loan paid out" ? r.debit : 0)),
-    repaid: sum((r) => (r.type === "Repayment received" ? r.credit : 0)), returned: sum((r) => (r.type === "Returned to lender" ? r.debit : 0)), profit: round2(tot.profit), admin_share: round2(tot.share), entries: rows.reverse() };
+    repaid: sum((r) => (r.type === "Repayment received" ? r.credit : 0)), qr_received: sum((r) => (r.type === "QR payment received" ? r.credit : 0)), returned: sum((r) => (r.type === "Returned to lender" ? r.debit : 0)), profit: round2(tot.profit), admin_share: round2(tot.share), entries: rows.reverse() };
 }
 
 /** Every borrower who applied here: approval state, what was given, paid back, still pending and left in their account. */
@@ -95,12 +97,25 @@ function borrowers(memberId = null) {
   const share = db.prepare("SELECT IFNULL(SUM(p.admin_share),0) s FROM profit_shares p JOIN loan_applications a ON a.application_id=p.application_id WHERE a.member_id=?");
   return rows.map((r) => {
     const qr = spent.get(r.member_id).s;
-    return { ...r, total: round2(r.total), pending: round2(r.pending), qr_paid: qr, available: round2(Math.max(0, r.given - r.paid - qr)), admin_share: round2(share.get(r.member_id).s) };
+    // QR payments are not tied to one loan: they reduce what the borrower owes in total; anything extra is an advance
+    return { ...r, total: round2(r.total), paid: round2(r.paid + qr), pending: round2(Math.max(0, r.pending - qr)), advance: round2(Math.max(0, qr - r.pending)), qr_paid: qr, available: round2(Math.max(0, r.given - r.paid - qr)), admin_share: round2(share.get(r.member_id).s) };
   });
 }
 function overview() {
   const b = borrowers(), s = statement();
   return { borrowers: b, credited_users: b.filter((x) => x.given > 0).length, share_users: b.filter((x) => x.admin_share > 0).length, pending: round2(b.reduce((t, x) => t + x.pending, 0)), deposited: s.deposited, returned: s.returned, available: s.available, admin_share: s.admin_share };
+}
+
+/** One borrower's money history: loans received, repayments and QR payments, newest first. */
+function history(memberId) {
+  const rows = [];
+  for (const a of db.prepare("SELECT application_id, disbursed_amount, disbursed_at FROM loan_applications WHERE source='platform' AND member_id=? AND disbursed_amount>0").all(memberId))
+    rows.push({ date: a.disbursed_at, type: "Loan received", detail: a.application_id, in: a.disbursed_amount, out: 0 });
+  for (const r of db.prepare("SELECT r.paid_at, r.application_id, r.amount FROM repayments r JOIN loan_applications a ON a.application_id=r.application_id WHERE a.source='platform' AND a.member_id=?").all(memberId))
+    rows.push({ date: r.paid_at, type: "Loan repayment", detail: r.application_id, in: 0, out: r.amount });
+  for (const t of db.prepare("SELECT amount, created_at FROM wallet_transfers WHERE from_member=?").all(memberId))
+    rows.push({ date: t.created_at, type: "QR payment", detail: "Paid to FinChain (Admin and Lender)", in: 0, out: t.amount });
+  return rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
 
 /** Everything about one borrower's loans here. */
@@ -110,8 +125,7 @@ function borrowerDetail(memberId) {
   const loans = db.prepare(`SELECT application_id, loan_purpose, status, application_date, requested_amount, approved_amount, decided_by, decided_at, decision_reason,
       disbursed_amount, disbursed_at, total_repayable, repaid_amount, ml_risk_level FROM loan_applications WHERE source='platform' AND member_id=? ORDER BY application_id DESC`).all(memberId)
     .map((a) => ({ ...a, pending: a.disbursed_amount ? round2(Math.max(0, Math.max(a.total_repayable || 0, a.disbursed_amount) - (a.repaid_amount || 0))) : 0 }));
-  const payments = db.prepare("SELECT r.paid_at, r.application_id, r.amount, r.paid_by FROM repayments r JOIN loan_applications a ON a.application_id=r.application_id WHERE a.member_id=? AND a.source='platform' ORDER BY r.id DESC").all(memberId);
-  return { summary, loans, payments };
+  return { summary, loans, history: history(memberId) };
 }
 
-module.exports = { borrowerDetail, borrowers, overview, MIN_DEPOSIT, ADMIN_SHARE, migrate, onRepayment, partnerOf, depositsOf, requirePartner, statement };
+module.exports = { history, borrowerDetail, borrowers, overview, MIN_DEPOSIT, ADMIN_SHARE, migrate, onRepayment, partnerOf, depositsOf, requirePartner, statement };

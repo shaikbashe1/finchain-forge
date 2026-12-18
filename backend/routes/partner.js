@@ -191,6 +191,14 @@ router.post("/exit", requireRole("lender"), async (req, res) => {
   log(req.user.email, "lender", "PARTNER_EXIT_REQUESTED", {});
   res.json(view(uid));
 });
+router.post("/exit/cancel", requireRole("lender"), async (req, res) => { // possible until the Admin has returned the money
+  const uid = userId(req), p = partner.partnerOf(uid);
+  if (p?.status !== "EXIT_REQUESTED") return res.status(409).json({ error: "There is no exit request to cancel" });
+  save(uid, { status: "APPROVED" });
+  await ledger.safeRecord(`PARTNER-${uid}`, "CUSTOM", `EXIT-CANCEL-${Date.now()}`, { exit: "CANCELLED" });
+  log(req.user.email, "lender", "PARTNER_EXIT_CANCELLED", {});
+  res.json(view(uid));
+});
 router.post("/:uid/refund", requireRole("admin"), async (req, res) => {
   const uid = Number(req.params.uid), p = partner.partnerOf(uid);
   if (!p || !["EXIT_REQUESTED", "EXITED"].includes(p.status)) return res.status(409).json({ error: "This lender has not asked to leave" });
@@ -215,8 +223,10 @@ router.get("/statement", requireRole("lender", "admin", "auditor"), (req, res) =
 router.get("/my-money", requireRole("borrower"), (req, res) => {
   const loans = db.prepare("SELECT application_id, status, total_repayable, approved_amount, disbursed_amount, repaid_amount FROM loan_applications WHERE member_id=? AND source='platform' AND disbursed_amount>0").all(req.user.sub)
     .map((a) => { const due = Math.round(a.total_repayable || a.disbursed_amount); return { application_id: a.application_id, status: a.status, received: a.disbursed_amount, total_to_repay: due, paid: a.repaid_amount || 0, outstanding: Math.max(0, due - (a.repaid_amount || 0)), interest: Math.max(0, due - (a.approved_amount || a.disbursed_amount)) }; });
-  const entries = db.prepare("SELECT r.paid_at date, r.application_id, r.amount FROM repayments r JOIN loan_applications a ON a.application_id=r.application_id WHERE a.member_id=? ORDER BY r.id DESC").all(req.user.sub);
-  res.json({ loans, deductions: entries, summary: partner.borrowers(req.user.sub)[0] || null });
+  const waiting = db.prepare("SELECT application_id, status, requested_amount FROM loan_applications WHERE member_id=? AND source='platform' AND IFNULL(disbursed_amount,0)=0 AND status!='REJECTED'").all(req.user.sub);
+  const history = partner.history(req.user.sub);
+  const spent = history.filter((h) => h.type === "QR payment").reduce((t, h) => t + h.out, 0);
+  res.json({ loans, waiting, history, summary: partner.borrowers(req.user.sub)[0] || { given: 0, paid: spent, pending: 0, available: 0, advance: spent } });
 });
 router.get("/alerts", requireRole("admin", "auditor"), (req, res) => res.json({ alerts: fraud.alerts() }));
 
