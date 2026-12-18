@@ -191,7 +191,7 @@ router.get("/:id", async (req, res) => {
 });
 
 // ---------- LENDER DECISION ----------
-router.post("/:id/decision", requireRole("lender"), async (req, res) => {
+router.post("/:id/decision", requireRole("lender", "admin"), async (req, res) => {
   try {
     let app = getApp(req.params.id);
     if (!app) return res.status(404).json({ error: "Application not found" });
@@ -227,7 +227,7 @@ router.post("/:id/decision", requireRole("lender"), async (req, res) => {
       if (app.staged) staged.createPlan(app);
     } else return res.status(400).json({ error: "decision must be APPROVE or REJECT" });
     const ev = await ledger.record(app.application_id, "LENDER_DECISION", app.application_id);
-    log(req.user.email, "lender", `LOAN_${decision}D`, { appId: app.application_id });
+    log(req.user.email, req.user.role, `LOAN_${decision}D`, { appId: app.application_id });
     res.json({ application: present(getApp(app.application_id)), event: ev });
   } catch (e) {
     console.error(e);
@@ -238,7 +238,7 @@ router.post("/:id/decision", requireRole("lender"), async (req, res) => {
 });
 
 // ---------- DISBURSE ----------
-router.post("/:id/disburse", requireRole("lender"), async (req, res) => {
+router.post("/:id/disburse", requireRole("lender", "admin"), async (req, res) => {
   try {
     const app = getApp(req.params.id);
     if (!app) return res.status(404).json({ error: "Application not found" });
@@ -311,7 +311,7 @@ router.post("/:id/tranches/:year/receipt", requireRole("borrower"), upload.singl
 });
 
 // lender: pay out the year (amount = receipt amount, never above the planned fee or the sanction)
-router.post("/:id/tranches/:year/disburse", requireRole("lender"), async (req, res) => {
+router.post("/:id/tranches/:year/disburse", requireRole("lender", "admin"), async (req, res) => {
   try {
     const app = loadApp(req, res); if (!app) return;
     const t = tranche(req, res, app); if (!t) return;
@@ -350,7 +350,7 @@ router.post("/:id/tranches/:year/proof", requireRole("borrower"), upload.single(
 });
 
 // lender: confirm the payment bill -> next year unlocks
-router.post("/:id/tranches/:year/verify", requireRole("lender"), (req, res) => {
+router.post("/:id/tranches/:year/verify", requireRole("lender", "admin"), (req, res) => {
   const app = loadApp(req, res); if (!app) return;
   const t = tranche(req, res, app); if (!t) return;
   if (t.status !== "PROOF_SUBMITTED") return res.status(409).json({ error: "No payment bill to verify for this year" });

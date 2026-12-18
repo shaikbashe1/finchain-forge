@@ -159,6 +159,7 @@ function migrateLoanColumns() {
 function migrateKycTables() {
   for (const [c, t] of [["phone_verified", "INTEGER DEFAULT 0"], ["auth_provider", "TEXT"], ["google_email", "TEXT"]]) addColumn("members", c, t);
   addColumn("users", "phone", "TEXT");
+  addColumn("video_calls", "scheduled_at", "TEXT"); addColumn("video_calls", "scheduled_by", "TEXT");
   addColumn("users", "notify_email", "TEXT"); // where staff login codes go (set LENDER_GMAIL / ADMIN_GMAIL / AUDITOR_GMAIL in backend/.env)
   for (const role of ["lender", "admin", "auditor"]) { const g = process.env[role.toUpperCase() + "_GMAIL"]; if (g) db.prepare("UPDATE users SET notify_email=? WHERE role=?").run(g.trim(), role); }
   for (const [role, ph] of [["lender", "+91-9000000001"], ["admin", "+91-9000000002"], ["auditor", "+91-9000000003"]]) db.prepare("UPDATE users SET phone=? WHERE phone IS NULL AND role=?").run(ph, role);

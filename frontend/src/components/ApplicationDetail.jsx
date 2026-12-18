@@ -30,7 +30,7 @@ function Actions({ data, role, reload }) {
   const [busy, setBusy] = useState("");
   const [cl, setCl] = useState(null);
   const [apprNote, setApprNote] = useState("");
-  useEffect(() => { if (role === "lender" && a.status === "PENDING" && a.source === "platform") api.get(`/loans/${a.application_id}/checklist`).then(setCl).catch(() => setCl(null)); }, [role, a.application_id, a.status, a.source]);
+  useEffect(() => { if ((role === "lender" || role === "admin") && a.status === "PENDING" && a.source === "platform") api.get(`/loans/${a.application_id}/checklist`).then(setCl).catch(() => setCl(null)); }, [role, a.application_id, a.status, a.source]);
   const [msg, setMsg] = useState(null);
   const [err, setErr] = useState("");
 
@@ -53,11 +53,11 @@ function Actions({ data, role, reload }) {
       </div>
     );
   }
-  if (role !== "lender") return null;
+  if (role !== "lender" && role !== "admin") return null;
 
   return (
     <div className="space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
-      <h4 className="text-sm font-bold text-slate-800">Lender actions</h4>
+      <h4 className="text-sm font-bold text-slate-800">{role === "admin" ? "Admin actions" : "Lender actions"}</h4>
       {a.status === "PENDING" && cl && (
         <div className="rounded-lg bg-white p-3 ring-1 ring-slate-200" aria-label="Approval checklist">
           <div className="mb-2 text-sm font-bold">Approval checklist {cl.ok ? <span className="text-emerald-700">- all requirements met</span> : <span className="text-red-700">- requirements NOT met</span>}</div>

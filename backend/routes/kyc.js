@@ -172,7 +172,7 @@ router.post("/pay/:token/confirm", requireRole("borrower"), lockout.limit("pay-c
 // ---------- video KYC call (Jitsi) ----------
 const callOf = (appId) => db.prepare("SELECT * FROM video_calls WHERE application_id=? ORDER BY id DESC LIMIT 1").get(appId);
 const callView = (c) => !c ? null : ({ id: c.id, application_id: c.application_id, room: c.room, status: c.status, started_by: c.started_by, started_at: c.started_at,
-  borrower_joined_at: c.borrower_joined_at, completed_by: c.completed_by, completed_at: c.completed_at, note: c.note, url: `https://meet.jit.si/${c.room}` });
+  borrower_joined_at: c.borrower_joined_at, scheduled_at: c.scheduled_at, scheduled_by: c.scheduled_by, completed_by: c.completed_by, completed_at: c.completed_at, note: c.note, url: `https://meet.jit.si/${c.room}` });
 
 router.get("/video/:appId", (req, res) => {
   const app = getApp(req.params.appId);
@@ -187,6 +187,7 @@ router.post("/video/:appId/start", requireRole("admin", "lender"), (req, res) =>
   if (!app) return res.status(404).json({ error: "Application not found" });
   if (app.status !== "PENDING") return res.status(409).json({ error: `Application already ${app.status}` });
   const cur = callOf(app.application_id);
+  if (cur && cur.status === "SCHEDULED") { db.prepare("UPDATE video_calls SET status='STARTED', started_by=?, started_at=? WHERE id=?").run(req.user.email, new Date().toISOString(), cur.id); log(req.user.email, req.user.role, "VIDEO_KYC_STARTED", { appId: app.application_id, scheduled: true }); return res.json({ call: callView(callOf(app.application_id)) }); }
   if (cur && cur.status !== "COMPLETED") return res.json({ call: callView(cur) });
   const room = `FinChainForge-${app.application_id}-${crypto.randomBytes(5).toString("hex")}`; // unguessable room name
   const id = db.prepare("INSERT INTO video_calls (application_id,room,status,started_by,started_at) VALUES (?,?,'STARTED',?,?)").run(app.application_id, room, req.user.email, new Date().toISOString()).lastInsertRowid;
@@ -194,11 +195,44 @@ router.post("/video/:appId/start", requireRole("admin", "lender"), (req, res) =>
   res.status(201).json({ call: callView(db.prepare("SELECT * FROM video_calls WHERE id=?").get(id)) });
 });
 
+const JOIN_EARLY_MS = 10 * 60 * 1000, JOIN_LATE_MS = 3 * 3600 * 1000;
+const istTime = (iso) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "full", timeStyle: "short" }) + " IST";
+const SITE = () => (process.env.SITE_URL || "https://finchain-forge-beta.vercel.app").replace(/\/$/, "");
+
+// Admin / lender schedules the video KYC; the borrower is emailed the slot and both sign in at that time
+router.post("/video/:appId/schedule", requireRole("admin", "lender"), lockout.limit("video-schedule", 30), async (req, res) => {
+  const app = getApp(req.params.appId);
+  if (!app) return res.status(404).json({ error: "Application not found" });
+  if (app.status !== "PENDING") return res.status(409).json({ error: `Application already ${app.status}` });
+  const at = new Date(String(req.body.at || ""));
+  if (isNaN(at)) return res.status(400).json({ error: "Choose a date and time" });
+  if (at.getTime() < Date.now() - 60_000) return res.status(400).json({ error: "Choose a time in the future" });
+  if (at.getTime() > Date.now() + 30 * 86400_000) return res.status(400).json({ error: "Choose a time within the next 30 days" });
+  const iso = at.toISOString(), cur = callOf(app.application_id);
+  if (cur && cur.status === "COMPLETED") return res.status(409).json({ error: "Video KYC is already completed" });
+  if (cur) db.prepare("UPDATE video_calls SET status='SCHEDULED', scheduled_at=?, scheduled_by=?, borrower_joined_at=NULL WHERE id=?").run(iso, req.user.email, cur.id);
+  else db.prepare("INSERT INTO video_calls (application_id,room,status,scheduled_at,scheduled_by) VALUES (?,?,'SCHEDULED',?,?)").run(app.application_id, `FinChainForge-${app.application_id}-${crypto.randomBytes(5).toString("hex")}`, iso, req.user.email);
+  const m = db.prepare("SELECT member_id, full_name, email, google_email FROM members WHERE member_id=?").get(app.member_id);
+  const staff = db.prepare("SELECT id, notify_email, email FROM users WHERE email=?").get(req.user.email);
+  const when = istTime(iso);
+  const mailBody = (name) => `Hello ${name},\n\nA video KYC call for your loan application ${app.application_id} is scheduled for:\n\n  ${when}\n\nWhat to do:\n  1. At that time, sign in at ${SITE()}/login (Sign in tab).\n  2. Open your application ${app.application_id} and press "Join video call". The button works from 10 minutes before the slot.\n  3. Keep your Aadhaar / PAN handy and allow camera and microphone access.\n\nThe loan officer joins at the same time and completes the verification with you.\n\nThis is a hackathon demo with synthetic data.\n`;
+  const e1 = await mail.send({ to: m.google_email || m.email, memberId: m.member_id, kind: "EMAIL_VIDEO", subject: `Your video KYC is scheduled: ${when}`, text: mailBody(m.full_name) });
+  const e2 = staff ? await mail.send({ to: staff.notify_email || staff.email, userId: staff.id, kind: "EMAIL_VIDEO", subject: `Video KYC scheduled for ${app.application_id}: ${when}`, text: `You scheduled a video KYC with ${m.full_name} (${m.member_id}) for ${when}.\nSign in at ${SITE()}/login at that time and open ${app.application_id}, Video KYC panel.\n` }) : { status: "NONE" };
+  log(req.user.email, req.user.role, "VIDEO_KYC_SCHEDULED", { appId: app.application_id, at: iso });
+  res.status(201).json({ call: callView(callOf(app.application_id)), borrower_email: e1.status, officer_email: e2.status, when });
+});
+
 router.post("/video/:appId/join", requireRole("borrower"), (req, res) => {
   const app = getApp(req.params.appId);
   if (!app || app.member_id !== req.user.sub) return res.status(403).json({ error: "Not your application" });
   const c = callOf(app.application_id);
   if (!c || c.status === "COMPLETED") return res.status(409).json({ error: "No video call is waiting. The officer will start one." });
+  if (c.status === "SCHEDULED") {
+    const at = new Date(c.scheduled_at).getTime(), now = Date.now();
+    if (now < at - JOIN_EARLY_MS) return res.status(409).json({ error: `Your video KYC is scheduled for ${istTime(c.scheduled_at)}. You can join from ${Math.round(JOIN_EARLY_MS / 60000)} minutes before that.`, scheduled_at: c.scheduled_at });
+    if (now > at + JOIN_LATE_MS) return res.status(409).json({ error: "Your scheduled video KYC slot has passed. Please ask the officer to schedule a new time." });
+    db.prepare("UPDATE video_calls SET status='STARTED', started_by=COALESCE(started_by, scheduled_by), started_at=? WHERE id=?").run(new Date().toISOString(), c.id); // the slot has begun: staff panel switches to the live call
+  }
   if (!c.borrower_joined_at) db.prepare("UPDATE video_calls SET borrower_joined_at=? WHERE id=?").run(new Date().toISOString(), c.id);
   log(req.user.sub, "borrower", "VIDEO_KYC_JOINED", { appId: app.application_id });
   res.json({ call: callView(callOf(app.application_id)) });

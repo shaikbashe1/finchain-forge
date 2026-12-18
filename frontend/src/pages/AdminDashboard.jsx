@@ -73,7 +73,7 @@ function Loans({ initialStatus = "" }) {
               <td className="td"><RiskBadge level={a.risk_level} /></td><td className="td"><StatusBadge status={a.status} /></td><td className="td">{a.application_date}</td></tr>))}</tbody>
         </table></div>
       )}
-      {open && <Modal title="Application (read-only)" wide onClose={() => setOpen(null)}><ApplicationDetail id={open} role="admin" /></Modal>}
+      {open && <Modal title="Application: review & decide" wide onClose={() => setOpen(null)}><ApplicationDetail id={open} role="admin" /></Modal>}
     </Section>
   );
 }
