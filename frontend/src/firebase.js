@@ -13,8 +13,15 @@ async function init() {
   }
   return core;
 }
+// Load Firebase as soon as the page opens. If it is downloaded only after the click, slower computers lose the
+// "user clicked" permission meanwhile and the browser silently blocks the Google window.
+if (firebaseEnabled) init().catch(() => { core = undefined; });
+// Google refuses sign-in inside apps' built-in browsers (WhatsApp, Instagram, LinkedIn ...)
+const IN_APP = /FBAN|FBAV|Instagram|LinkedInApp|WhatsApp|Line\/|; wv\)/i;
+
 /** Google popup -> Firebase ID token (the server verifies it against Google's public keys) */
 export async function googleIdToken() {
+  if (IN_APP.test(navigator.userAgent)) throw new Error("Google sign-in does not work inside this app's browser. Open the link in Chrome (menu ⋮ → Open in Chrome).");
   const { auth, a } = await init();
   const provider = new auth.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" }); // always show Google's chooser, with "Use another account"
