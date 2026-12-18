@@ -1,3 +1,4 @@
+import LenderRequests from "../components/LenderRequests.jsx";
 import { useCallback, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, fmtTime, inr, openCid } from "../api.js";
@@ -203,6 +204,7 @@ export default function AdminDashboard() {
             </Section>
           </div>
         </div>) : <Spinner />)}
+      {tab === "partners" && <Section title="New lender requests"><LenderRequests admin /></Section>}
       {tab === "partners" && <Section title="Lender partner verification"><PartnerReview role="admin" /></Section>}
       {tab === "partners" && <Section title="Lender deposit &amp; borrowers"><Portfolio /></Section>}
       {tab === "money" && <Section title="Balance, profit share &amp; deductions"><Statement /></Section>}

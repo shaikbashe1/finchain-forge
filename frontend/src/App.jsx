@@ -7,6 +7,7 @@ import BorrowerDashboard from "./pages/BorrowerDashboard.jsx";
 import LenderDashboard from "./pages/LenderDashboard.jsx";
 import AdminDashboard from "./pages/AdminDashboard.jsx";
 import AuditorDashboard from "./pages/AuditorDashboard.jsx";
+import LenderRequest, { LenderForm } from "./pages/LenderRequest.jsx";
 import VoiceNav from "./components/VoiceNav.jsx";
 import DocViewerHost from "./components/DocViewer.jsx";
 
@@ -26,6 +27,8 @@ export default function App() {
       <main className="flex-1">
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/request-lender" element={<LenderRequest />} />
+          <Route path="/lender-form" element={<LenderForm />} />
           <Route path="/borrower" element={<Guard role="borrower"><BorrowerDashboard /></Guard>} />
           <Route path="/lender" element={<Guard role="lender"><LenderDashboard /></Guard>} />
           <Route path="/admin" element={<Guard role="admin"><AdminDashboard /></Guard>} />

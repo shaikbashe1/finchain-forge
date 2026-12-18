@@ -354,6 +354,7 @@ export default function LoginPage() {
           {tab === "register" && (
             <Register key={prefill?.profile?.email || "plain"} onSession={onSession} prefill={prefill} cfg={cfg} onGoogleExisting={() => setTab("borrower")} onGoogleNew={(profile, google) => setPrefill({ profile, google })} />
           )}
+          {tab === "lender" && <a className="mb-3 block rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-center text-sm font-semibold text-indigo-800" href="/request-lender">New company? Request to become a lender →</a>}
           {["lender", "admin", "auditor"].includes(tab) && <StaffLogin key={tab} role={tab} onSession={onSession} cfg={cfg} />}
         </div>
       </div>
@@ -372,6 +373,7 @@ export default function LoginPage() {
             <li>Borrower: apply for a loan → instant AI risk score + SHAP explanation</li>
             <li>Lender: approve / reject with reasons, disburse test ETH, trigger contract reverts</li>
             <li>Auditor: verify integrity &amp; <b>simulate a tamper</b> to see it caught</li>
+            <li><a className="underline" href="/request-lender">Request to become a lender</a> (company email)</li>
             <li>Registering yields RSA-signed credentials &amp; an on-chain hash</li>
           </ul>
         </div>

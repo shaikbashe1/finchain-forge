@@ -1,3 +1,4 @@
+import LenderRequests from "../components/LenderRequests.jsx";
 import { useCallback, useEffect, useState } from "react";
 import { api, inr } from "../api.js";
 import { Empty, ErrorBox, Modal, RiskBadge, Section, Spinner, Stat, StatusBadge, Tabs } from "../components/ui.jsx";
@@ -71,6 +72,7 @@ export default function LenderDashboard() {
           <Stat label="Repaid" value={inr(stats.total_repaid)} />
         </div>
       )}
+      <Section title="New lender requests"><LenderRequests /></Section>
       <Section title="Lender partnership"><LenderOnboarding /></Section>
       <Section title="Balance &amp; deductions"><Statement /></Section>
       <Section title="My borrowers"><Portfolio /></Section>
