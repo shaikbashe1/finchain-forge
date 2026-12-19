@@ -9,7 +9,11 @@ export const setSession = (s) => {
 export const setNotice = (msg) => sessionStorage.setItem("finchain_notice", msg);
 export const takeNotice = () => { const m = sessionStorage.getItem("finchain_notice"); sessionStorage.removeItem("finchain_notice"); return m; };
 
-async function request(path, { method = "GET", body, form } = {}) {
+let faceCheck = null;
+export const setFaceCheck = (fn) => { faceCheck = fn; };
+
+async function request(path, options = {}) {
+  const { method = "GET", body, form, retried } = options;
   const s = getSession();
   const headers = {};
   if (s?.token) headers.Authorization = `Bearer ${s.token}`;
@@ -24,6 +28,10 @@ async function request(path, { method = "GET", body, form } = {}) {
   const isFile = /^(application\/pdf|image\/|audio\/|application\/octet-stream)/.test(ct);
   if (res.ok && !ct.includes("json") && !isFile) throw Object.assign(new Error("The server is not reachable right now. Please try again in a moment."), { status: 0 }); // e.g. the site's HTML came back instead of the API
   const data = ct.includes("json") ? await res.json() : await res.blob();
+  if (res.status === 428 && data?.face_required && faceCheck && !retried) {
+    if (await faceCheck()) return request(path, { ...options, retried: true });
+    throw Object.assign(new Error("Payment cancelled: face not verified"), { status: 428 });
+  }
   if (!res.ok) {
     if (res.status === 401 && s && !path.startsWith("/auth/")) { setNotice("Your session has ended. Please log in again."); setSession(null); window.location.href = "/login"; }
     throw Object.assign(new Error(data?.error || `Request failed (${res.status})`), { status: res.status, data });

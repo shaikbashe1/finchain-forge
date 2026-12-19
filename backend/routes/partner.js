@@ -23,7 +23,7 @@ const emailCodes = new Map(), thumbChallenges = new Map();
 const save = (uid, fields) => db.prepare(`UPDATE lender_partners SET ${Object.keys(fields).map((k) => `${k}=@${k}`).join(", ")} WHERE user_id=@uid`).run({ ...fields, uid });
 
 // ---------- sandbox payments (deposit by lender, repayment by borrower) ----------
-router.post("/pay/start", requireRole("lender", "borrower"), lockout.limit("sandbox-pay", 30), (req, res) => {
+router.post("/pay/start", requireRole("lender", "borrower"), lockout.limit("sandbox-pay", 30), require("../middleware/faceCheck").requireFace, (req, res) => {
   const b = req.body || {}, lender = req.user.role === "lender";
   const amount = Math.round(Number(b.amount));
   if (!(amount >= 1 && amount <= 10000000)) return res.status(400).json({ error: "Enter an amount between ₹1 and ₹1,00,00,000" });

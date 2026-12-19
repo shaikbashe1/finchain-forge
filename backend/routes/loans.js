@@ -254,12 +254,13 @@ router.post("/:id/disburse", requireRole("lender", "admin"), requirePartner, asy
     const ev = await ledger.record(app.application_id, "DISBURSEMENT", app.application_id);
     log(req.user.email, "lender", "LOAN_DISBURSED", { appId: app.application_id, amt, tx: tx.txHash });
     const credit = await sms.notifyCredit(app.member_id, amt, app.application_id).catch(() => null);
+    require("../services/notify").onCredit(app.application_id, amt).catch((e) => console.error("[notify]", e.message));
     res.json({ application: present(getApp(app.application_id)), tx, event: ev, sms: credit && { status: credit.status }, note: `${amt} INR disbursed as ${amt} gwei test ETH to borrower wallet ${m.wallet_address}` });
   } catch (e) { console.error(e); res.status(e.status || 409).json({ error: chain.revertReason(e) }); }
 });
 
 // ---------- REPAY (success path; reverts surface the contract's reason) ----------
-router.post("/:id/repay", requireRole("lender", "borrower"), async (req, res) => {
+router.post("/:id/repay", requireRole("lender", "borrower"), require("../middleware/faceCheck").requireFace, async (req, res) => {
   try {
     const app = getApp(req.params.id);
     if (!app) return res.status(404).json({ error: "Application not found" });
@@ -332,6 +333,7 @@ router.post("/:id/tranches/:year/disburse", requireRole("lender", "admin"), requ
     const ev = await ledger.record(app.application_id, "TRANCHE_DISBURSED", t.id);
     log(req.user.email, "lender", "TRANCHE_DISBURSED", { appId: app.application_id, year: t.year_no, amt, tx: tx.txHash });
     const credit = await sms.notifyCredit(app.member_id, amt, app.application_id, `year ${t.year_no} fees`).catch(() => null);
+    require("../services/notify").onCredit(app.application_id, amt).catch((e) => console.error("[notify]", e.message));
     res.json({ plan: staged.planView(getApp(app.application_id)), tx, event: ev, sms: credit && { status: credit.status }, note: `Year ${t.year_no}: ₹${amt.toLocaleString("en-IN")} sent as ${amt} gwei test ETH to ${m.wallet_address}` });
   } catch (e) { console.error(e); res.status(e.status || 409).json({ error: chain.revertReason(e) }); }
 });

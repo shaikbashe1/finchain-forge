@@ -10,6 +10,7 @@ import AuditorDashboard from "./pages/AuditorDashboard.jsx";
 import LenderRequest, { LenderForm } from "./pages/LenderRequest.jsx";
 import About from "./pages/About.jsx";
 import ChatBot from "./components/ChatBot.jsx";
+import FaceGate from "./components/FaceGate.jsx";
 import VoiceNav from "./components/VoiceNav.jsx";
 import DocViewerHost from "./components/DocViewer.jsx";
 
@@ -43,6 +44,7 @@ export default function App() {
       <DocViewerHost />
       <VoiceNav />
       <ChatBot />
+      <FaceGate />
     </div>
   );
 }

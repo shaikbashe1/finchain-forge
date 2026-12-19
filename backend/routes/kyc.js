@@ -4,6 +4,7 @@ const crypto = require("crypto");
 const { db, log } = require("../database");
 const { authenticate, requireRole } = require("../middleware/auth");
 const lockout = require("../middleware/lockout");
+const face = require("../middleware/faceCheck");
 const documents = require("../services/documents");
 const chain = require("../services/blockchain");
 const ledger = require("../services/ledger");
@@ -21,6 +22,12 @@ const canView = (u, app) => u.role !== "borrower" || app.member_id === u.sub;
 // ---------- live capture (selfie + GPS) ----------
 router.get("/kyc/status", requireRole("borrower"), (req, res) => res.json(kyc.status(req.user.sub)));
 
+router.post("/kyc/verify-face", requireRole("borrower"), lockout.limit("face-verify", 15), (req, res) => {
+  if (!face.enrolled(req.user.sub)) return res.status(409).json({ error: "Capture your face in Live KYC first" });
+  if (!kyc.validDescriptor(req.body.descriptor)) return res.status(400).json({ error: "No valid face found in the camera image" });
+  if (!face.verify(req.user.sub, req.body.descriptor).match) return res.status(401).json({ error: "Face does not match this account. Payment blocked." });
+  res.json({ ok: true });
+});
 router.post("/kyc/capture", requireRole("borrower"), lockout.limit("kyc-capture", 20), async (req, res) => {
   try {
     const image = String(req.body.image || "");
@@ -112,7 +119,7 @@ router.get("/pay/payee/:id", requireRole("borrower"), (req, res) => {
   if (req.params.id !== PLATFORM) return res.status(404).json({ error: "This payment code is not a FinChain payment code" });
   res.json({ id: PLATFORM, name: "FinChain Forge loan payments", role: "platform", notifies: receivers().map((u) => ({ role: u.role, name: u.full_name, email: maskEmail(u.notify_email || u.email), phone: maskPhone(u.phone) })) });
 });
-router.post("/pay/payee/:id/send", requireRole("borrower"), lockout.limit("pay-send", 30), async (req, res) => {
+router.post("/pay/payee/:id/send", requireRole("borrower"), lockout.limit("pay-send", 30), face.requireFace, async (req, res) => {
   if (req.params.id !== PLATFORM) return res.status(404).json({ error: "This payment code is not a FinChain payment code" });
   const amount = Math.round(Number(req.body.amount) * 100) / 100;
   if (!(amount >= 1 && amount <= 1000000)) return res.status(400).json({ error: "Enter an amount between 1 and 10,00,000" });
@@ -142,7 +149,7 @@ router.get("/pay/:token", (req, res) => {
     loan_purpose: app.loan_purpose, remaining_hint: Math.max(0, (app.approved_amount || app.requested_amount) - (app.repaid_amount || 0)) });
 });
 
-router.post("/pay/:token/confirm", requireRole("borrower"), lockout.limit("pay-confirm", 30), async (req, res) => {
+router.post("/pay/:token/confirm", requireRole("borrower"), lockout.limit("pay-confirm", 30), face.requireFace, async (req, res) => {
   const p = payRow(req.params.token);
   if (!p) return res.status(404).json({ error: "Unknown payment code" });
   const app = getApp(p.application_id);
