@@ -1,16 +1,28 @@
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api } from "../api.js";
+import { useAuth } from "../auth.jsx";
+import { goTo } from "../lib/navigate.js";
+
+// "open fraud", "take me to sign up", "లోన్లు చూపించు" move to the page; questions go to the assistant
+const MOVE = /^(please )?(go to|goto|open|show( me)?|take me to|navigate( me)? to|scroll|close|log ?out)\b|(ఓపెన్ చేయి|చూపించు|తీసుకెళ్ళు|తీసుకెళ్లు|వెళ్ళు|వెళ్లు)[.!]?$/i;
 
 export default function ChatBot() {
   const [open, setOpen] = useState(false), [q, setQ] = useState(""), [busy, setBusy] = useState(false);
-  const [msgs, setMsgs] = useState([{ role: "bot", text: "Hi! Ask me how to use FinChain Forge (English or తెలుగు). Please do not type Aadhaar, PAN or passwords here." }]);
+  const [msgs, setMsgs] = useState([{ role: "bot", text: "Hi! Ask me how to use FinChain Forge, or say where to go: \"open sign up\", \"show fraud\" (English or తెలుగు). Please do not type Aadhaar, PAN or passwords here." }]);
   const end = useRef(null);
+  const { user, logout } = useAuth();
+  const nav = useNavigate();
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [msgs, open]);
   const send = async (e) => {
     e.preventDefault();
     const text = q.trim(); if (!text || busy) return;
     const history = [...msgs, { role: "user", text }];
     setMsgs(history); setQ(""); setBusy(true);
+    if (MOVE.test(text)) {
+      const opened = await goTo(text, { user, logout, nav }).catch(() => null);
+      if (opened) { setMsgs([...history, { role: "bot", text: `➡ ${opened}` }]); setBusy(false); return; }
+    }
     try { const r = await api.post("/chat", { messages: history.slice(-8) }); setMsgs([...history, { role: "bot", text: r.reply }]); }
     catch (x) { setMsgs([...history, { role: "bot", text: x.message }]); }
     finally { setBusy(false); }

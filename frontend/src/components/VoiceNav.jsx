@@ -3,34 +3,7 @@
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../auth.jsx";
-
-// spoken words (English / Telugu) -> text to look for in a tab or section heading; first match wins
-const PAGES = [
-  [["sign up", "signup", "register", "సైన్ అప్", "రిజిస్టర్"], ["sign up"]],
-  [["sign in", "login page", "సైన్ ఇన్", "లాగిన్"], ["sign in"]],
-  [["fraud", "ఫ్రాడ్", "మోసం"], ["fraud"]],
-  [["partner", "partnership", "పార్ట్నర్", "డిపాజిట్", "deposit"], ["partners", "lender partner"]],
-  [["borrower", "బోరోయర్", "బారోవర్"], ["borrowers", "borrower balances", "lender deposit"]],
-  [["balance", "money", "బ్యాలెన్స్", "డబ్బు", "మనీ"], ["money", "balance"]],
-  [["past loan", "పాత లోన్"], ["past loans"]],
-  [["active loan"], ["active loans"]],
-  [["loan", "application", "లోన్", "అప్లికేషన్"], ["loans", "applications", "loan applications"]],
-  [["member", "user", "మెంబర్", "యూజర్"], ["members"]],
-  [["document", "డాక్యుమెంట్"], ["documents"]],
-  [["transaction", "ట్రాన్సాక్షన్"], ["transaction", "on-chain events"]],
-  [["blockchain", "chain", "బ్లాక్", "event"], ["on-chain", "timeline"]],
-  [["activity", "యాక్టివిటీ"], ["activity"]],
-  [["message", "sms", "inbox", "మెసేజ్"], ["sms"]],
-  [["model", "మోడల్"], ["ai model"]],
-  [["cibil", "credit report", "సిబిల్"], ["cibil"]],
-  [["kyc", "video", "photo", "వీడియో"], ["kyc"]],
-  [["qr", "scan", "క్యూఆర్"], ["payment qr", "pay &"]],
-  [["overview", "home", "హోమ్"], ["overview"]],
-  [["lender", "లెండర్"], ["lender"]],
-  [["admin", "అడ్మిన్"], ["admin"]],
-  [["auditor", "audit", "ఆడిటర్"], ["auditor", "audit"]],
-];
-const has = (t, words) => words.some((w) => t.includes(w));
+import { goTo } from "../lib/navigate.js";
 
 export default function VoiceNav() {
   const { user, logout } = useAuth();
@@ -39,25 +12,9 @@ export default function VoiceNav() {
   const rec = useRef(null);
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-  function run(said) {
-    const t = said.toLowerCase().trim();
-    const done = (what) => setMsg(`“${said}” → ${what}`);
-    if (has(t, ["log out", "logout", "లాగౌట్", "లాగ్ అవుట్"])) { if (!user) return done("you are not logged in"); logout(); nav("/login"); return done("logged out"); }
-    if (has(t, ["close", "మూసే", "క్లోజ్"])) { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); return done("closed"); }
-    if (has(t, ["scroll down", "down", "కిందకి", "కిందకు"])) { window.scrollBy({ top: 500, behavior: "smooth" }); return done("scrolled down"); }
-    if (has(t, ["scroll up", "up page", "పైకి"])) { window.scrollBy({ top: -500, behavior: "smooth" }); return done("scrolled up"); }
-    if (has(t, ["top", "మొదటికి"])) { window.scrollTo({ top: 0, behavior: "smooth" }); return done("top of page"); }
-    if (user && has(t, ["apply", "అప్లై"])) { const b = [...document.querySelectorAll("button")].find((x) => x.innerText.includes("Apply for Loan")); if (b) { b.click(); return done("loan application form"); } }
-    for (const [words, targets] of PAGES) {
-      if (!has(t, words)) continue;
-      for (const target of targets) {
-        const tab = [...document.querySelectorAll("main [role=tab]")].find((x) => x.innerText.toLowerCase().replace(/\s+/g, " ").includes(target));
-        if (tab) { tab.click(); tab.scrollIntoView({ behavior: "smooth", block: "center" }); return done(tab.innerText.replace(/\s+/g, " ")); }
-        const h = [...document.querySelectorAll("main h2")].find((x) => x.innerText.toLowerCase().includes(target));
-        if (h) { h.closest("section").scrollIntoView({ behavior: "smooth", block: "start" }); return done(h.innerText); }
-      }
-    }
-    done("I could not find that on this page");
+  async function run(said) {
+    const what = await goTo(said, { user, logout, nav });
+    setMsg(`“${said}” → ${what || "I did not understand that command"}`);
   }
 
   function listen() {
