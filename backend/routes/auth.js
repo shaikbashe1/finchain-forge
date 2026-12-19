@@ -360,7 +360,9 @@ router.post("/staff-login", lockout.limit("staff-login", 30), async (req, res) =
   const ekey = clientKey(req, email);
   if (lockout.blockIfLocked(res, ekey)) return;
   const bad = (msg) => { const wait = lockout.fail(ekey); return res.status(wait ? 429 : 401).json({ error: wait ? `Too many failed attempts. Try again in ${wait} seconds.` : msg, ...(wait ? { locked: true, retry_after: wait } : {}) }); };
-  const u = db.prepare("SELECT * FROM users WHERE email=?").get(String(email || "").trim().toLowerCase());
+  // the account email, or the Gmail that receives this role's codes, can be typed here; the password is still required
+  const typed = String(email || "").trim().toLowerCase();
+  const u = db.prepare("SELECT * FROM users WHERE email=?").get(typed) || (role ? db.prepare("SELECT * FROM users WHERE lower(notify_email)=? AND role=?").get(typed, role) : undefined);
   if (!u || !bcrypt.compareSync(String(password || ""), u.password_hash)) { log(email, "unknown", "LOGIN_FAILED", {}); return bad("Invalid email or password"); }
   if (role && role !== u.role) { log(u.email, "unknown", "LOGIN_FAILED", { reason: "role mismatch" }); return bad("Invalid email, password or role"); } // same response as a wrong password
   if (process.env.STAFF_OTP === "off") { lockout.succeed(ekey); return finishStaff(res, u, "password"); }
