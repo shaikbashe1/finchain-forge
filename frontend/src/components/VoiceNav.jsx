@@ -4,12 +4,19 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../auth.jsx";
 import { api } from "../api.js";
-import { goTo } from "../lib/navigate.js";
+import { goTo, knows } from "../lib/navigate.js";
 
 const WAKE = /(?:\b(?:hey|hi|hello|ok|okay)\s+)?(?:\b(?:mitra|mithra|meetra|fin ?chain)\b|మిత్రమా|మిత్ర|ఫిన్‌?చైన్)[\s,.!]*/i;
 // a sentence that starts like a command is followed even without the wake word
 const COMMAND = /^(please )?(go|open|show|take|navigate|convert|switch|move|scroll|close|log ?out|apply)\b|(ఓపెన్ చేయి|చూపించు|తీసుకెళ్ళు|తీసుకెళ్లు|వెళ్ళు|వెళ్లు|కన్వర్ట్ అవ్వు)[.!]?$/i;
 const AWAKE_MS = 8000;
+const PROBLEMS = {
+  "not-allowed": "Microphone is blocked. Click the lock icon near the address, allow Microphone, then press Start again.",
+  "service-not-allowed": "This browser does not allow speech recognition. Please use Google Chrome.",
+  "audio-capture": "No microphone found. Connect or enable a microphone.",
+  network: "The browser's speech service is not reachable. Use Google Chrome with internet, or type below.",
+  "language-not-supported": "This browser cannot listen in this language. Choose English.",
+};
 
 export default function VoiceNav() {
   const { user, logout } = useAuth();
@@ -25,17 +32,22 @@ export default function VoiceNav() {
     const u = new SpeechSynthesisUtterance(text.replace(/[*_#`➡]/g, "").slice(0, 300));
     u.lang = /[ఀ-౿]/.test(text) ? "te-IN" : "en-IN";
     speaking.current = true; rec.current?.abort(); // do not listen to our own voice
-    u.onend = u.onerror = () => { speaking.current = false; if (wanted.current) start(); };
+    let finished = false;
+    const resume = () => { if (finished) return; finished = true; speaking.current = false; if (wanted.current) start(); };
+    u.onend = u.onerror = resume;
+    setTimeout(resume, 2000 + u.text.length * 90); // some browsers never report the end of speech
     window.speechSynthesis.speak(u);
   }
 
   async function handle(heard, typedByHand = false) {
-    let text = heard.trim();
+    let text = heard.trim().replace(/[.!]+$/, "").replace(/sign-(up|in)/gi, "sign $1");
+    setMsg(`Heard: “${text}”`);
     const woke = WAKE.test(text);
     if (woke) text = text.replace(WAKE, "").trim();
     const awake = woke || typedByHand || Date.now() < awakeUntil.current;
     if (woke && !text) { awakeUntil.current = Date.now() + AWAKE_MS; return say(lang === "te-IN" ? "చెప్పండి" : "Yes, tell me"); }
-    if (!awake && !COMMAND.test(text)) return; // background talk
+    // without the wake word, only commands and short page names are followed
+    if (!awake && !COMMAND.test(text) && !(text.split(/\s+/).length <= 4 && knows(text))) return setMsg(`Heard: “${text}”. Say “open …” or “Mitra, …”.`);
     awakeUntil.current = 0;
     const asksQuestion = /\?$|^(how|what|why|when|who|can|is|does)\b|ఎలా|ఏమిటి|ఎందుకు/i.test(text);
     const what = asksQuestion ? null : await goTo(text, { user, logout, nav }).catch(() => null);
@@ -52,7 +64,8 @@ export default function VoiceNav() {
     const r = new Speech();
     r.lang = lang; r.continuous = true; r.interimResults = false;
     r.onresult = (e) => { const x = e.results[e.results.length - 1]; if (x.isFinal) handler.current(x[0].transcript); };
-    r.onerror = (e) => { if (["not-allowed", "service-not-allowed", "audio-capture"].includes(e.error)) { wanted.current = false; setOn(false); setMsg("Allow the microphone in the browser, then try again."); } };
+    r.onspeechstart = () => setMsg("I can hear you…");
+    r.onerror = (e) => { if (PROBLEMS[e.error]) { wanted.current = false; setOn(false); setOpen(true); setMsg(PROBLEMS[e.error]); } };
     r.onend = () => { if (wanted.current && !speaking.current && rec.current === r) setTimeout(() => wanted.current && rec.current === r && start(), 300); };
     rec.current = r;
     try { r.start(); } catch { /* already running */ }
@@ -76,7 +89,7 @@ export default function VoiceNav() {
           <p className="text-[11px] text-slate-400">Say: “Mitra, open sign up”, “Mitra, show fraud”, “Mitra, how do I apply?”</p>
         </div>
       )}
-      <button type="button" aria-label="Voice assistant" className={`flex h-12 w-12 items-center justify-center rounded-full text-xl text-white shadow-lg ${on ? "animate-pulse bg-red-600" : "bg-brand-600"}`} onClick={() => setOpen(!open)}>🎙</button>
+      <button type="button" aria-label="Voice assistant" className={`flex h-12 w-12 items-center justify-center rounded-full text-xl text-white shadow-lg ${on ? "animate-pulse bg-red-600" : "bg-brand-600"}`} onClick={() => { if (!open && Speech && !wanted.current) toggle(); setOpen(!open); }}>🎙</button>
     </div>
   );
 }

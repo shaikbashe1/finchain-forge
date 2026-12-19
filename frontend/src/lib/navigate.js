@@ -44,6 +44,9 @@ function onThisPage(targets) {
   return null;
 }
 
+/** True when the text names a page or section */
+export const knows = (text) => PAGES.some(([words]) => has(text.toLowerCase(), words));
+
 /** Returns what was opened, or null when the text is not a navigation command we can follow */
 export async function goTo(said, { user, logout, nav }) {
   const t = said.toLowerCase().trim();

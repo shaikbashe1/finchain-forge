@@ -33,7 +33,7 @@ router.post("/", lockout.limit("chat", 15), async (req, res) => {
   if (key) {
     try {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || "gemini-flash-latest"}:generateContent`, {
-        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, signal: AbortSignal.timeout(20000),
+        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, signal: AbortSignal.timeout(9000),
         body: JSON.stringify({ systemInstruction: { parts: [{ text: `You are the help assistant of this website. Answer briefly, in the user's language, only about this platform, using this guide. If unsure, say so.\n${GUIDE}` }] }, contents: msgs }) });
       const j = await r.json();
       const reply = j.candidates?.[0]?.content?.parts?.map((p) => p.text).join("").trim();
