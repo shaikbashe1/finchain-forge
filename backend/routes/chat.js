@@ -49,7 +49,7 @@ router.post("/listen", lockout.limit("listen", 20), async (req, res) => {
   const audio = String(req.body.audio || ""), key = process.env.GEMINI_API_KEY;
   if (!key) return res.status(503).json({ error: "Voice typing is not set up. Please type the command." });
   if (audio.length < 1000 || audio.length > 1_500_000 || !/^[A-Za-z0-9+/=]+$/.test(audio)) return res.status(400).json({ error: "Recording is empty or too long" });
-  for (const model of [process.env.GEMINI_MODEL || "gemini-flash-latest", "gemini-flash-lite-latest"]) {
+  for (const model of ["gemini-flash-lite-latest", process.env.GEMINI_MODEL || "gemini-flash-latest"]) { // the light model first: it answers fastest
     try {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, signal: AbortSignal.timeout(12000),
