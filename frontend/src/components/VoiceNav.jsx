@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../auth.jsx";
 import { api } from "../api.js";
 import { goTo, knows } from "../lib/navigate.js";
+import { recordWav } from "../lib/recordWav.js";
 
 const WAKE = /(?:\b(?:hey|hi|hello|ok|okay)\s+)?(?:\b(?:mitra|mithra|meetra|fin ?chain)\b|మిత్రమా|మిత్ర|ఫిన్‌?చైన్)[\s,.!]*/i;
 // a sentence that starts like a command is followed even without the wake word
@@ -70,6 +71,18 @@ export default function VoiceNav() {
     rec.current = r;
     try { r.start(); } catch { /* already running */ }
   }
+  const [recording, setRecording] = useState(false);
+  async function pressAndSpeak() { // works without the browser's speech service
+    if (wanted.current) toggle();
+    setRecording(true); setMsg("Speak now (4 seconds)…");
+    try {
+      const audio = await recordWav(4);
+      setMsg("Understanding…");
+      const { text } = await api.post("/chat/listen", { audio });
+      if (text) await handle(text, true); else setMsg("I did not hear any words. Try again, closer to the microphone.");
+    } catch (e) { setMsg(e.name === "NotAllowedError" ? PROBLEMS["not-allowed"] : e.name === "NotFoundError" ? PROBLEMS["audio-capture"] : e.message); }
+    finally { setRecording(false); }
+  }
   function toggle() {
     if (wanted.current) { wanted.current = false; setOn(false); rec.current?.abort(); window.speechSynthesis?.cancel(); speaking.current = false; return setMsg("Stopped listening."); }
     wanted.current = true; setOn(true); setMsg("Listening. Say “Mitra”, then what you want."); start();
@@ -83,13 +96,14 @@ export default function VoiceNav() {
         <div className="card w-72 space-y-2 p-3 text-sm shadow-lg">
           <div className="flex items-center justify-between"><b>Mitra, voice assistant</b>
             <select aria-label="Voice language" className="rounded border border-slate-300 text-xs" value={lang} onChange={(e) => setLang(e.target.value)}><option value="en-IN">English</option><option value="te-IN">తెలుగు</option></select></div>
-          {Speech ? <button type="button" className={on ? "btn-warn w-full" : "btn-primary w-full"} onClick={toggle}>{on ? "■ Stop listening" : "🎙 Start hands-free"}</button> : <p className="text-xs text-amber-700">Voice needs Chrome or Edge. Type the command instead.</p>}
+          <button type="button" className="btn-primary w-full" disabled={recording} onClick={pressAndSpeak}>{recording ? "● Listening…" : "⏺ Press and speak"}</button>
+          {Speech ? <button type="button" className={on ? "btn-warn w-full" : "btn-secondary w-full"} onClick={toggle}>{on ? "■ Stop listening" : "🎙 Start hands-free (Chrome)"}</button> : <p className="text-xs text-amber-700">Voice needs Chrome or Edge. Type the command instead.</p>}
           <form onSubmit={(e) => { e.preventDefault(); if (typed.trim()) { handle(typed, true); setTyped(""); } }}><input aria-label="Type a command" className="input" placeholder="Or type: open sign up…" value={typed} onChange={(e) => setTyped(e.target.value)} /></form>
           {msg && <p className="max-h-40 overflow-y-auto whitespace-pre-wrap text-xs text-slate-600" role="status">{msg}</p>}
           <p className="text-[11px] text-slate-400">Say: “Mitra, open sign up”, “Mitra, show fraud”, “Mitra, how do I apply?”</p>
         </div>
       )}
-      <button type="button" aria-label="Voice assistant" className={`flex h-12 w-12 items-center justify-center rounded-full text-xl text-white shadow-lg ${on ? "animate-pulse bg-red-600" : "bg-brand-600"}`} onClick={() => { if (!open && Speech && !wanted.current) toggle(); setOpen(!open); }}>🎙</button>
+      <button type="button" aria-label="Voice assistant" className={`flex h-12 w-12 items-center justify-center rounded-full text-xl text-white shadow-lg ${on ? "animate-pulse bg-red-600" : "bg-brand-600"}`} onClick={() => setOpen(!open)}>🎙</button>
     </div>
   );
 }

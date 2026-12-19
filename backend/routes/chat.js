@@ -44,4 +44,22 @@ router.post("/", lockout.limit("chat", 15), async (req, res) => {
   res.json({ reply: offline(question), source: "builtin" });
 });
 
+// Speech to text for the voice button: a short WAV clip is transcribed by Gemini (used when the browser's own recognition does not work)
+router.post("/listen", lockout.limit("listen", 20), async (req, res) => {
+  const audio = String(req.body.audio || ""), key = process.env.GEMINI_API_KEY;
+  if (!key) return res.status(503).json({ error: "Voice typing is not set up. Please type the command." });
+  if (audio.length < 1000 || audio.length > 1_500_000 || !/^[A-Za-z0-9+/=]+$/.test(audio)) return res.status(400).json({ error: "Recording is empty or too long" });
+  for (const model of [process.env.GEMINI_MODEL || "gemini-flash-latest", "gemini-flash-lite-latest"]) {
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, signal: AbortSignal.timeout(12000),
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Transcribe this short voice command exactly. Keep English in English and Telugu in Telugu script. Reply with the words only. If there is no speech, reply with nothing." }, { inlineData: { mimeType: "audio/wav", data: audio } }] }] }) });
+      const j = await r.json();
+      if (r.ok) return res.json({ text: redact((j.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim()).slice(0, 300) });
+      console.warn("[listen]", model, r.status, j.error?.message?.slice(0, 150));
+    } catch (e) { console.warn("[listen]", model, e.message); }
+  }
+  res.status(502).json({ error: "Voice service is busy. Try again, or type the command." });
+});
+
 module.exports = router;
