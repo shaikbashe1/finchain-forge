@@ -5,7 +5,7 @@ import { useAuth } from "../auth.jsx";
 import { goTo } from "../lib/navigate.js";
 
 // "open fraud", "take me to sign up", "లోన్లు చూపించు" move to the page; questions go to the assistant
-const MOVE = /^(please )?(go to|goto|open|show( me)?|take me to|navigate( me)? to|scroll|close|log ?out)\b|(ఓపెన్ చేయి|చూపించు|తీసుకెళ్ళు|తీసుకెళ్లు|వెళ్ళు|వెళ్లు)[.!]?$/i;
+const MOVE = /^(please )?(go to|goto|open|show( me)?|take me to|navigate( me)? to|convert to|switch to|scroll|close|log ?out)\b|(ఓపెన్ చేయి|చూపించు|తీసుకెళ్ళు|తీసుకెళ్లు|వెళ్ళు|వెళ్లు)[.!]?$/i;
 
 export default function ChatBot() {
   const [open, setOpen] = useState(false), [q, setQ] = useState(""), [busy, setBusy] = useState(false);
