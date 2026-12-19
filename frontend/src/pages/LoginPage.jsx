@@ -70,7 +70,7 @@ function GoogleButton({ cfg, onFound, onNew }) {
     try { const r = await api.post("/auth/google", body); setOpen(false); r.found ? onFound(r, body) : onNew(r.profile, body); } catch (e) { setErr(e.message); } finally { setBusy(false); }
   }
   async function click() {
-    if (firebaseEnabled && cfg?.firebase) { try { go({ id_token: await googleIdToken() }); } catch (e) { setErr(e.message); } } else setOpen(true);
+    if (firebaseEnabled && cfg?.firebase !== false) { try { go({ id_token: await googleIdToken() }); } catch (e) { setErr(e.message); } } else setOpen(true);
   }
   return (
     <>
@@ -312,7 +312,7 @@ function StaffLogin({ onSession, role, cfg }) {
         <button className="btn-primary w-full" disabled={busy}>{busy ? "Checking…" : "Login & email me a code"}</button>
         <p className="text-xs text-slate-500">After your password, a 6-digit code is emailed to your Gmail.</p>
       </form>
-      {firebaseEnabled && cfg?.firebase && (
+      {firebaseEnabled && cfg?.firebase !== false && (
         <>
           <Divider />
           <button type="button" className="btn-secondary w-full gap-2" disabled={busy} onClick={googleStart}><GoogleG /> Continue with Google</button>
@@ -335,7 +335,12 @@ export default function LoginPage() {
   const [notice] = useState(() => takeNotice());
   const [cfg, setCfg] = useState(null);
   const [prefill, setPrefill] = useState(null);
-  useEffect(() => { api.get("/auth/config").then(setCfg).catch(() => {}); }, []);
+  useEffect(() => { // keep trying if the server is briefly unreachable
+    let timer, gone = false;
+    const load = () => api.get("/auth/config").then((c) => !gone && setCfg(c)).catch(() => { if (!gone) timer = setTimeout(load, 4000); });
+    load();
+    return () => { gone = true; clearTimeout(timer); };
+  }, []);
   if (session) return <Navigate to={HOME[session.user.role]} replace />;
   const onSession = (s) => { login(s); nav(HOME[s.user.role]); };
 
