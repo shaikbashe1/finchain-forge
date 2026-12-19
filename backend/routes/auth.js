@@ -394,22 +394,25 @@ router.post("/staff-google", lockout.limit("staff-google", 20), async (req, res)
   const { role, challenge_id, otp } = req.body || {};
   if (!["lender", "admin", "auditor"].includes(role)) return res.status(400).json({ error: "Choose lender, admin or auditor" });
   let id; try { id = await googleIdentity(req.body || {}); } catch (e) { return res.status(401).json({ error: e.message }); }
-  const u = db.prepare("SELECT * FROM users WHERE role=? AND (LOWER(notify_email)=? OR LOWER(email)=?)").get(role, id.email, id.email);
+  let u = db.prepare("SELECT * FROM users WHERE role=? AND (LOWER(notify_email)=? OR LOWER(email)=?)").get(role, id.email, id.email);
+  // teammates the owner added for a role (e.g. LENDER_EXTRA_GMAILS in backend/.env): their code goes to their own Gmail
+  const extra = !u && String(process.env[`${role.toUpperCase()}_EXTRA_GMAILS`] || "").toLowerCase().split(",").map((x) => x.trim()).includes(id.email);
+  if (extra) u = db.prepare("SELECT * FROM users WHERE role=? ORDER BY id LIMIT 1").get(role);
   if (!u) { log(id.email, "unknown", "STAFF_GOOGLE_DENIED", { role }); return res.status(403).json({ error: `This Google account (${id.email}) is not authorized for the ${role} role.` }); }
   const ekey = clientKey(req, "staff-google:" + id.email);
   if (lockout.blockIfLocked(res, ekey)) return;
   if (!challenge_id) {
     for (const [k, v] of staffOtps) if (v.user_id === u.id || v.expires < Date.now()) staffOtps.delete(k);
     const cid = crypto.randomUUID(), code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
-    staffOtps.set(cid, { user_id: u.id, otp: code, expires: Date.now() + OTP_TTL_MS, tries: 0 });
-    const to = u.notify_email || u.email;
+    staffOtps.set(cid, { user_id: u.id, email: id.email, otp: code, expires: Date.now() + OTP_TTL_MS, tries: 0 });
+    const to = extra ? id.email : u.notify_email || u.email;
     const m = await mail.send({ to, userId: u.id, subject: "Your FinChain Forge sign-in code", text: `Your sign-in code is ${code}. It is valid for 5 minutes. If this was not you, ignore this email.` });
-    log(u.email, u.role, "STAFF_GOOGLE_OTP_SENT", { delivery: m.status });
+    log(u.email, u.role, "STAFF_GOOGLE_OTP_SENT", { delivery: m.status, google: id.email });
     return res.json({ otp_required: true, challenge_id: cid, expires_in: OTP_TTL_MS / 1000, sent_to: maskEmail(to), delivery: m.status,
       ...(m.status === "SIMULATED" ? { demo_otp: code, note: "HACKATHON DEMO: email is not configured, so the code is shown here." } : {}) });
   }
   const ch = staffOtps.get(String(challenge_id));
-  if (!ch || ch.user_id !== u.id || ch.expires < Date.now()) { staffOtps.delete(challenge_id); return res.status(401).json({ error: "Code expired - sign in again", otp_required: true }); }
+  if (!ch || ch.user_id !== u.id || ch.email !== id.email || ch.expires < Date.now()) { staffOtps.delete(challenge_id); return res.status(401).json({ error: "Code expired - sign in again", otp_required: true }); }
   const given = Buffer.from(String(otp || "").trim()), want = Buffer.from(ch.otp);
   if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
     ch.tries += 1; if (ch.tries >= OTP_MAX_TRIES) staffOtps.delete(challenge_id);
